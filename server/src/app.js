@@ -19,8 +19,11 @@ import { schedulesRouter } from './routes/schedules.js'
 import { alertsRouter } from './routes/alerts.js'
 import { reportsRouter } from './routes/reports.js'
 import { auditRouter } from './routes/audit.js'
+import { subscriptionRouter } from './routes/subscription.js'
+import { billingRouter } from './routes/billing.js'
 import { createAuthLimiters } from './middleware/rateLimit.js'
 import { authenticate } from './middleware/auth.js'
+import { requireWritableSubscription } from './middleware/subscriptionGate.js'
 import { errorHandler, notFound } from './middleware/errors.js'
 
 // Builds the Express app without starting it, so tests can mount it
@@ -65,6 +68,8 @@ export function createApp() {
   app.use('/api/users', usersRouter)
   app.use('/api/controllers', controllersRouter)
   app.use('/api/audit', auditRouter)
+  app.use('/api/billing', billingRouter)
+  app.use('/api', subscriptionRouter)
   app.use('/api', domainRouter())
 
   app.use('/api', notFound)
@@ -78,7 +83,7 @@ export function createApp() {
 // authentication runs once here, for every path they serve, and nowhere else.
 function domainRouter() {
   const r = Router()
-  r.use(['/farms', '/plots', '/devices', '/alerts', '/schedules'], authenticate)
+  r.use(['/farms', '/plots', '/devices', '/alerts', '/schedules'], authenticate, requireWritableSubscription())
   r.use('/farms', farmsRouter)
   r.use(plotsRouter, devicesRouter, irrigationRouter, schedulesRouter, alertsRouter, reportsRouter)
   return r

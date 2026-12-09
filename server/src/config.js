@@ -35,6 +35,10 @@ const schema = z.object({
   SMTP_USER: z.string().default(''),
   SMTP_PASS: z.string().default(''),
   MAIL_FROM: z.string().default('Smart Farm <no-reply@smartfarm.local>'),
+
+  // ── Uploaded files (payment screenshots) ──
+  // Private folder, never served as static files. Relative paths are from the server folder.
+  UPLOADS_DIR: z.string().default('uploads'),
 })
 
 const parsed = schema.safeParse(process.env)

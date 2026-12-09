@@ -35,6 +35,11 @@ export function errorHandler(err, req, res, next) {
   if (err.type === 'entity.parse.failed') {
     return res.status(400).json({ error: { code: 'INVALID_JSON' } })
   }
+  // File uploads (multer): too big, too many files, unexpected field.
+  if (err.name === 'MulterError') {
+    if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: { code: 'FILE_TOO_LARGE' } })
+    return res.status(400).json({ error: { code: 'UPLOAD_INVALID', details: { reason: err.code } } })
+  }
   if (err.type === 'entity.too.large') {
     return res.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE' } })
   }

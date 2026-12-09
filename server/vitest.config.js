@@ -1,5 +1,7 @@
 import 'dotenv/config'
 import { defineConfig } from 'vitest/config'
+import os from 'node:os'
+import path from 'node:path'
 
 if (!process.env.TEST_DATABASE_URL) {
   throw new Error('Set TEST_DATABASE_URL in server/.env (a separate database — the tests wipe it).')
@@ -19,6 +21,8 @@ export default defineConfig({
       DATABASE_URL: process.env.TEST_DATABASE_URL,
       JWT_ACCESS_SECRET: 'test-only-secret-that-is-at-least-32-characters-long',
       CORS_ORIGINS: 'http://localhost:5173',
+      // Test uploads never touch server/uploads.
+      UPLOADS_DIR: path.join(os.tmpdir(), 'smart-farm-test-uploads'),
     },
   },
 })

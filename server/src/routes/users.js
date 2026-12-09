@@ -12,6 +12,7 @@ import { hashPassword } from '../auth/passwords.js'
 import { revokeAllSessions } from '../auth/sessions.js'
 import { sendInviteEmail, sendPasswordResetEmail } from '../services/emails.js'
 import { audit } from '../services/audit.js'
+import { requireWritableSubscription } from '../middleware/subscriptionGate.js'
 
 // Account management (Users page).
 // Who can do what is decided only by auth/permissions.js.
@@ -25,6 +26,8 @@ usersRouter.use((req, res, next) => {
   if (u.role === 'CLIENT' && canAccessFarm(u, u.farmId)) return next()
   throw new HttpError(403, 'FORBIDDEN')
 })
+// An expired subscription makes managing Members read-only too.
+usersRouter.use(requireWritableSubscription())
 
 const include = {
   plotAccess: { select: { plotId: true, viewReports: true, controlIrrigation: true, editPlots: true } },

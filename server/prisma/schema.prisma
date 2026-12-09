@@ -83,6 +83,8 @@ model User {
   createdBy    User?   @relation("CreatedUsers", fields: [createdById], references: [id], onDelete: SetNull)
   createdUsers User[]  @relation("CreatedUsers")
 
+  // Last weekly email report sent (notificationPrefs.weeklyReport).
+  weeklyReportSentAt DateTime? @db.Timestamptz
   lastLoginAt DateTime? @db.Timestamptz
   createdAt   DateTime  @default(now()) @db.Timestamptz
   updatedAt   DateTime  @updatedAt @db.Timestamptz
@@ -567,6 +569,11 @@ model Subscription {
   // End of the paid period; extended by each approved payment.
   paidUntil DateTime? @db.Timestamptz
 
+  // Reminder emails already sent, keyed by the end date they were about, so
+  // each is sent once per period (a new payment moves the end date → new reminders).
+  noticeSentForEnd  DateTime? @db.Timestamptz // "expires in N days"
+  expiredSentForEnd DateTime? @db.Timestamptz // "expired, read-only"
+
   createdAt DateTime @default(now()) @db.Timestamptz
   updatedAt DateTime @updatedAt @db.Timestamptz
 
@@ -596,7 +603,8 @@ model Payment {
   method         PaymentMethod
   amount         Decimal       @db.Decimal(12, 2) // what the Client says they paid
   currency       String        @default("EGP")
-  screenshotPath String // stored on disk under server/uploads, never served publicly
+  screenshotPath String // file name under server/uploads/payments (random), never served publicly
+  screenshotMime String // from the file's real content: image/jpeg | image/png | image/webp
   reference      String? // transaction number the Client typed, if any
   discountId     String?       @db.Uuid
   discount       Discount?     @relation(fields: [discountId], references: [id], onDelete: SetNull)

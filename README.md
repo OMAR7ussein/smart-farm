@@ -36,7 +36,10 @@ npm run db:seed               # Owner account (+ demo farm, accounts and Pi if S
 npm run dev                   # http://localhost:4000/api/health
 ```
 
-With `SMTP_HOST` empty, emails (invites, password resets) are not sent: their text, including the link, is printed in the server log.
+With `SMTP_HOST` empty, emails (invites, password resets, subscription reminders, weekly reports) are not sent: their text, including any link, is printed in the server log.
+
+- **Uploaded files:** payment screenshots are stored in `server/uploads/` (`UPLOADS_DIR`). It is private (never served as static files), not in git, and **must be included in backups** together with the database.
+- **Background jobs:** the API process runs subscription reminders and the weekly email report every hour (Sunday from 08:00 Cairo time for the report). Run a single API instance.
 
 ### Tests
 

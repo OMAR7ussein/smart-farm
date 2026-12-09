@@ -1,0 +1,337 @@
+import { existsSync } from 'node:fs'
+import { beforeEach, describe, expect, it } from 'vitest'
+import {
+  asUser,
+  createController,
+  createFarm,
+  createUser,
+  login,
+  newApp,
+  prisma,
+  request,
+  resetDb,
+  testOutbox,
+} from './helpers.js'
+import { addMonth, computeStatus, paymentPeriod } from '../src/services/subscriptions.js'
+import { sniffImage, screenshotPath } from '../src/services/uploads.js'
+import { toCsv } from '../src/services/exports.js'
+import { runSubscriptionReminders, runWeeklyReports, weeklyReportDue } from '../src/jobs.js'
+
+// Step 3b: subscriptions (status, read-only gate, payments + screenshots,
+// discounts, settings, income report), report exports and the email jobs.
+
+const DAY = 24 * 60 * 60 * 1000
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64)])
+// supertest: collect binary downloads (xlsx) into a Buffer.
+const binary = (res, cb) => {
+  const chunks = []
+  res.on('data', (c) => chunks.push(c))
+  res.on('end', () => cb(null, Buffer.concat(chunks)))
+}
+const settings = { trialDays: 7, noticeDays: 5, graceDays: 2, reviewHoldHours: 48 }
+
+describe('subscription rules (unit)', () => {
+  const now = new Date('2026-12-20T12:00:00Z')
+  const sub = (freeUntil, paidUntil = null) => ({ freeUntil: freeUntil && new Date(freeUntil), paidUntil: paidUntil && new Date(paidUntil) })
+
+  it('trial → expiring → grace → expired (read-only)', () => {
+    expect(computeStatus(sub('2027-01-10T00:00:00Z'), settings, null, now).state).toBe('TRIAL')
+    expect(computeStatus(sub('2026-12-23T00:00:00Z'), settings, null, now).state).toBe('EXPIRING')
+    const grace = computeStatus(sub('2026-12-19T00:00:00Z'), settings, null, now)
+    expect(grace).toMatchObject({ state: 'GRACE', readOnly: false })
+    expect(computeStatus(sub('2026-12-17T00:00:00Z'), settings, null, now)).toMatchObject({ state: 'EXPIRED', readOnly: true })
+    expect(computeStatus(sub('2026-01-01T00:00:00Z', '2027-02-01T00:00:00Z'), settings, null, now).state).toBe('ACTIVE')
+  })
+
+  it('a pending screenshot holds read-only off for 48 hours only', () => {
+    const expired = sub('2026-12-01T00:00:00Z')
+    expect(computeStatus(expired, settings, new Date(now - 47 * 3600 * 1000), now)).toMatchObject({ state: 'EXPIRED', readOnly: false })
+    expect(computeStatus(expired, settings, new Date(now - 49 * 3600 * 1000), now).readOnly).toBe(true)
+  })
+
+  it('paying before the end adds a month to it; paying after counts from the payment', () => {
+    const active = sub('2026-12-01T00:00:00Z', '2026-12-25T00:00:00Z')
+    expect(paymentPeriod(active, now)).toEqual({ periodStart: new Date('2026-12-25T00:00:00Z'), periodEnd: new Date('2027-01-25T00:00:00Z') })
+    const ended = sub('2026-12-01T00:00:00Z', '2026-12-10T00:00:00Z')
+    expect(paymentPeriod(ended, now).periodStart).toEqual(now)
+    expect(addMonth(new Date('2027-01-31T10:00:00Z')).toISOString()).toBe('2027-02-28T10:00:00.000Z')
+  })
+
+  it('file type comes from the content, not the name', () => {
+    expect(sniffImage(PNG)).toEqual({ mime: 'image/png', ext: 'png' })
+    expect(sniffImage(Buffer.from([0xff, 0xd8, 0xff, 0xe0]))).toEqual({ mime: 'image/jpeg', ext: 'jpg' })
+    expect(sniffImage(Buffer.from('RIFF\0\0\0\0WEBPVP8 '))).toEqual({ mime: 'image/webp', ext: 'webp' })
+    expect(sniffImage(Buffer.from('<svg onload=alert(1)>'))).toBeNull()
+    expect(sniffImage(Buffer.from('GIF89a'))).toBeNull()
+    expect(() => screenshotPath('../../.env')).toThrow()
+  })
+
+  it('CSV: Excel-safe UTF-8 and no formula injection', () => {
+    const csv = toCsv(['الحوض', 'n'], [['=HYPERLINK("http://x")', 1], ['a,"b"', -2]])
+    expect(csv.startsWith('﻿')).toBe(true)
+    expect(csv).toContain(`"'=HYPERLINK(""http://x"")"`)
+    expect(csv).toContain('"a,""b"""')
+    expect(csv).toContain(',-2') // numbers stay numbers
+  })
+})
+
+let app, farm, plot, owner, admin, adminBilling, client, client2, member, as
+
+async function expire(c) {
+  // Trial ended 10 days ago, never paid.
+  await prisma.subscription.upsert({
+    where: { clientId: c.id },
+    create: { clientId: c.id, freeUntil: new Date(Date.now() - 10 * DAY) },
+    update: { freeUntil: new Date(Date.now() - 10 * DAY), paidUntil: null },
+  })
+}
+
+function sendPayment(token, fields = {}, file = PNG, name = 'pay.png') {
+  const r = request(app).post('/api/subscription/payments').set('Authorization', `Bearer ${token}`)
+  const body = { method: 'INSTAPAY', amount: '150', ...fields }
+  for (const [k, v] of Object.entries(body)) r.field(k, v)
+  return file ? r.attach('screenshot', file, name) : r
+}
+
+const tokens = {}
+
+beforeEach(async () => {
+  await resetDb()
+  app = newApp()
+  farm = await createFarm('A')
+  plot = farm.plots[0]
+  await createController(farm.id)
+  const farm2 = await createFarm('B')
+  owner = await createUser('OWNER')
+  admin = await createUser('ADMIN')
+  adminBilling = await createUser('ADMIN', { canManageSubscriptions: true })
+  client = await createUser('CLIENT', { farmId: farm.id })
+  client2 = await createUser('CLIENT', { farmId: farm2.id })
+  member = await createUser('MEMBER', {
+    farmId: farm.id,
+    plotAccess: [{ plotId: plot.id, viewReports: true, controlIrrigation: true, editPlots: true }],
+  })
+  as = {}
+  for (const [k, u] of Object.entries({ owner, admin, adminBilling, client, client2, member })) {
+    tokens[k] = (await login(app, u.email)).token
+    as[k] = asUser(app, tokens[k])
+  }
+})
+
+describe('read-only after expiry', () => {
+  it('a new Client is on the free trial', async () => {
+    const res = await as.client.get('/api/subscription')
+    expect(res.body.status).toMatchObject({ state: 'TRIAL', readOnly: false })
+  })
+
+  it('blocks every write for the Client and Members, but stop, reading, profile and paying still work', async () => {
+    await expire(client)
+    const blocked = await as.client.patch(`/api/plots/${plot.id}`, { name: 'X' })
+    expect(blocked.status).toBe(403)
+    expect(blocked.body.error.code).toBe('SUBSCRIPTION_EXPIRED')
+    expect((await as.member.post(`/api/plots/${plot.id}/irrigation/start`, { liters: 1 })).body.error.code).toBe('SUBSCRIPTION_EXPIRED')
+    expect((await as.client.post(`/api/farms/${farm.id}/schedules`, { plotId: plot.id, startTime: '06:00', liters: 1, repeat: 'DAILY' })).status).toBe(403)
+    expect((await as.client.post('/api/users', { name: 'M', email: 'm@test.local', role: 'MEMBER' })).status).toBe(403)
+    expect((await as.member.put(`/api/plots/${plot.id}/mode`, { irrigationMode: 'AUTOMATIC' })).status).toBe(403)
+
+    // Safety and reading stay open.
+    expect((await as.member.post(`/api/plots/${plot.id}/irrigation/stop`)).status).toBe(202)
+    expect((await as.client.post(`/api/farms/${farm.id}/irrigation/stop-all`)).status).toBe(202)
+    expect((await as.client.get(`/api/farms/${farm.id}/plots`)).status).toBe(200)
+    expect((await as.member.patch('/api/me', { language: 'EN' })).status).toBe(200)
+    expect((await as.member.get('/api/subscription')).body.status).toEqual({ readOnly: true })
+
+    // Staff are never blocked; other farms aren't affected.
+    expect((await as.admin.patch(`/api/plots/${plot.id}`, { name: 'Staff edit' })).status).toBe(200)
+  })
+
+  it('a pending payment lifts read-only while it waits for review (48 h)', async () => {
+    await expire(client)
+    expect((await sendPayment(tokens.client)).status).toBe(201)
+    expect((await as.client.patch(`/api/plots/${plot.id}`, { name: 'X' })).status).toBe(200)
+    await prisma.payment.updateMany({ data: { createdAt: new Date(Date.now() - 49 * 3600 * 1000) } })
+    expect((await as.client.patch(`/api/plots/${plot.id}`, { name: 'Y' })).status).toBe(403)
+  })
+})
+
+describe('payments', () => {
+  it('Client sends a payment: real image only, random private file name, one pending at a time', async () => {
+    const res = await sendPayment(tokens.client, { reference: 'TX-1' })
+    expect(res.status).toBe(201)
+    expect(res.body.payment).toMatchObject({ status: 'PENDING', amount: '150.00', method: 'INSTAPAY' })
+    expect(JSON.stringify(res.body)).not.toContain('screenshotPath')
+    const row = await prisma.payment.findUnique({ where: { id: res.body.payment.id } })
+    expect(row.screenshotPath).toMatch(/^[a-f0-9]{32}\.png$/)
+    expect(row.screenshotMime).toBe('image/png')
+    expect(existsSync(screenshotPath(row.screenshotPath))).toBe(true)
+
+    expect((await sendPayment(tokens.client)).body.error.code).toBe('PAYMENT_PENDING')
+    expect((await sendPayment(tokens.client2, {}, Buffer.from('<html>not an image</html>'), 'x.png')).body.error.code).toBe('FILE_TYPE_NOT_ALLOWED')
+    expect((await sendPayment(tokens.client2, {}, null)).body.error.code).toBe('SCREENSHOT_REQUIRED')
+    const big = Buffer.concat([PNG, Buffer.alloc(5 * 1024 * 1024)])
+    expect((await sendPayment(tokens.client2, {}, big)).status).toBe(413)
+    expect((await sendPayment(tokens.client2, { amount: '-5' })).status).toBe(400)
+    expect((await sendPayment(tokens.client2, { method: 'CASH' })).status).toBe(400)
+    expect((await sendPayment(tokens.member)).status).toBe(403)
+    expect((await sendPayment(tokens.admin)).status).toBe(403)
+  })
+
+  it('screenshot: the Client who sent it, the Owner and permitted Admins only', async () => {
+    const { payment } = (await sendPayment(tokens.client)).body
+    const url = `/api/payments/${payment.id}/screenshot`
+    const mine = await as.client.get(url)
+    expect(mine.status).toBe(200)
+    expect(mine.headers['content-type']).toBe('image/png')
+    expect(mine.headers['x-content-type-options']).toBe('nosniff')
+    expect((await as.owner.get(url)).status).toBe(200)
+    expect((await as.adminBilling.get(url)).status).toBe(200)
+    for (const who of ['admin', 'client2', 'member']) expect((await as[who].get(url)).status, who).toBe(404)
+    expect((await request(app).get(url)).status).toBe(401)
+  })
+
+  it('approve: extends one month, emails the Client in their language, audited; only once', async () => {
+    await prisma.user.update({ where: { id: client.id }, data: { language: 'EN' } })
+    const { payment } = (await sendPayment(tokens.client)).body
+    const sub = await prisma.subscription.findUnique({ where: { clientId: client.id } })
+    expect((await as.admin.post(`/api/billing/payments/${payment.id}/approve`)).status).toBe(403)
+    const res = await as.adminBilling.post(`/api/billing/payments/${payment.id}/approve`)
+    expect(res.status).toBe(200)
+    // Paid during the trial → the month starts when the trial ends.
+    expect(new Date(res.body.payment.periodStart)).toEqual(sub.freeUntil)
+    expect(new Date(res.body.payment.periodEnd)).toEqual(addMonth(sub.freeUntil))
+    expect((await as.client.get('/api/subscription')).body.status.state).toBe('ACTIVE')
+    expect(testOutbox.at(-1)).toMatchObject({ to: client.email, subject: 'Your Smart Farm payment was approved' })
+    expect(await prisma.auditLog.count({ where: { action: 'payment.approve', actorId: adminBilling.id } })).toBe(1)
+    expect((await as.owner.post(`/api/billing/payments/${payment.id}/approve`)).status).toBe(409)
+  })
+
+  it('after expiry the paid month counts from the payment date', async () => {
+    await expire(client)
+    const { payment } = (await sendPayment(tokens.client)).body
+    const res = await as.owner.post(`/api/billing/payments/${payment.id}/approve`)
+    expect(new Date(res.body.payment.periodStart)).toEqual(new Date(payment.createdAt))
+  })
+
+  it('reject needs a written reason, which the Client receives', async () => {
+    const { payment } = (await sendPayment(tokens.client)).body
+    expect((await as.owner.post(`/api/billing/payments/${payment.id}/reject`, {})).status).toBe(400)
+    const res = await as.owner.post(`/api/billing/payments/${payment.id}/reject`, { reason: 'Amount does not match' })
+    expect(res.body.payment).toMatchObject({ status: 'REJECTED', rejectReason: 'Amount does not match' })
+    expect(testOutbox.at(-1).text).toContain('Amount does not match')
+    expect((await as.client.get('/api/subscription')).body.payments[0].rejectReason).toBe('Amount does not match')
+  })
+})
+
+describe('discounts, settings, free periods', () => {
+  it("an Admin's discount waits for the Owner; codes apply to payments and count on approval", async () => {
+    const created = await as.adminBilling.post('/api/billing/discounts', { kind: 'CODE', code: 'eid-10', percentOff: 10, reason: 'Eid offer', maxUses: 1 })
+    expect(created.status).toBe(201)
+    expect(created.body.discount).toMatchObject({ code: 'EID-10', status: 'PENDING_APPROVAL' })
+    expect((await sendPayment(tokens.client, { discountCode: 'EID-10' })).body.error.code).toBe('DISCOUNT_INVALID')
+    expect((await as.adminBilling.post(`/api/billing/discounts/${created.body.discount.id}/approve`)).status).toBe(403)
+    expect((await as.owner.post(`/api/billing/discounts/${created.body.discount.id}/approve`)).body.discount.status).toBe('ACTIVE')
+
+    const { payment } = (await sendPayment(tokens.client, { discountCode: 'eid-10' })).body
+    expect(payment.discount).toMatchObject({ code: 'EID-10', percentOff: 10 })
+    await as.owner.post(`/api/billing/payments/${payment.id}/approve`)
+    expect((await prisma.discount.findUnique({ where: { code: 'EID-10' } })).usedCount).toBe(1)
+    // maxUses reached
+    expect((await sendPayment(tokens.client2, { discountCode: 'EID-10' })).body.error.code).toBe('DISCOUNT_INVALID')
+  })
+
+  it('every discount needs a written reason; direct discounts attach automatically', async () => {
+    expect((await as.owner.post('/api/billing/discounts', { kind: 'DIRECT', clientId: client.id, amountOff: 50 })).status).toBe(400)
+    expect((await as.owner.post('/api/billing/discounts', { kind: 'DIRECT', clientId: client.id, amountOff: 50, percentOff: 5, reason: 'Loyal' })).status).toBe(400)
+    const d = await as.owner.post('/api/billing/discounts', { kind: 'DIRECT', clientId: client.id, amountOff: 50, reason: 'Early customer' })
+    expect(d.body.discount.status).toBe('ACTIVE')
+    expect((await as.client.get('/api/subscription')).body.discounts).toHaveLength(1)
+    expect((await as.client2.get('/api/subscription')).body.discounts).toHaveLength(0)
+    expect((await sendPayment(tokens.client)).body.payment.discount.amountOff).toBe('50.00')
+  })
+
+  it('payment numbers and periods: Owner edits, the Client sees the numbers', async () => {
+    expect((await as.adminBilling.put('/api/billing/settings', { instapay: 'x' })).status).toBe(403)
+    expect((await as.client.get('/api/billing/settings')).status).toBe(403)
+    const res = await as.owner.put('/api/billing/settings', { instapay: 'farm@instapay', vodafoneCash: '01000000000', graceDays: 3 })
+    expect(res.body.settings).toMatchObject({ instapay: 'farm@instapay', graceDays: 3, trialDays: 7 })
+    expect((await as.client.get('/api/subscription')).body.paymentInfo).toEqual({ instapay: 'farm@instapay', vodafoneCash: '01000000000' })
+    expect((await as.owner.put('/api/billing/settings', { trialDays: -1 })).status).toBe(400)
+  })
+
+  it('extending the free period ends read-only, and is audited', async () => {
+    await expire(client)
+    const until = new Date(Date.now() + 30 * DAY).toISOString()
+    const res = await as.adminBilling.put(`/api/billing/subscriptions/${client.id}/free-until`, { freeUntil: until, note: 'Demo for the exhibition' })
+    expect(res.body.status).toMatchObject({ state: 'TRIAL', readOnly: false })
+    expect((await as.client.patch(`/api/plots/${plot.id}`, { name: 'Works again' })).status).toBe(200)
+    const entry = await prisma.auditLog.findFirst({ where: { action: 'subscription.free_period' } })
+    expect(entry.details.note).toBe('Demo for the exhibition')
+  })
+
+  it('income report: JSON and Excel, managers only', async () => {
+    const { payment } = (await sendPayment(tokens.client, { amount: '150.5', method: 'VODAFONE_CASH' })).body
+    await as.owner.post(`/api/billing/payments/${payment.id}/approve`)
+    const res = await as.adminBilling.get('/api/billing/reports/income')
+    expect(res.body.totals).toMatchObject({ approvedCount: 1, approvedAmount: 150.5 })
+    expect(res.body.byMethod.VODAFONE_CASH).toEqual({ count: 1, amount: 150.5 })
+    expect(res.body.clients.ACTIVE + res.body.clients.TRIAL).toBe(2)
+    const xlsx = await as.owner.get('/api/billing/reports/income?format=xlsx').buffer(true).parse(binary)
+    expect(xlsx.headers['content-type']).toContain('spreadsheetml')
+    expect(xlsx.body.subarray(0, 2).toString()).toBe('PK')
+    expect((await as.admin.get('/api/billing/reports/income')).status).toBe(403)
+  })
+})
+
+describe('report exports', () => {
+  beforeEach(async () => {
+    await prisma.plot.update({ where: { id: plot.id }, data: { name: '=cmd|calc' } })
+    await prisma.irrigationRun.create({
+      data: { farmId: farm.id, plotId: plot.id, piRunId: 'r1', source: 'SCHEDULED', status: 'DONE', deliveredLiters: 1.2, startedAt: new Date(), endedAt: new Date() },
+    })
+  })
+
+  it('CSV in the user\'s language, injection-safe', async () => {
+    const res = await as.client.get(`/api/farms/${farm.id}/reports/export?days=7&format=csv`)
+    expect(res.status).toBe(200)
+    expect(res.headers['content-disposition']).toMatch(/attachment; filename="smart-farm-report-7d-/)
+    expect(res.text).toContain('الحوض')
+    expect(res.text).toContain('مجدول')
+    expect(res.text).toContain("1 — =cmd|calc") // the cell starts with "1", so it's safe as is
+  })
+
+  it('Excel, and Members only get plots with viewReports', async () => {
+    const xlsx = await as.client.get(`/api/farms/${farm.id}/reports/export?format=xlsx`).buffer(true).parse(binary)
+    expect(xlsx.body.subarray(0, 2).toString()).toBe('PK')
+    await prisma.plotAccess.updateMany({ where: { userId: member.id }, data: { viewReports: false } })
+    const csv = await as.member.get(`/api/farms/${farm.id}/reports/export?format=csv`)
+    expect(csv.text.trim().split('\r\n')).toHaveLength(1) // header only
+    expect((await as.client2.get(`/api/farms/${farm.id}/reports/export`)).status).toBe(404)
+  })
+})
+
+describe('email jobs', () => {
+  it('"ends soon" and "expired" reminders are sent once per period', async () => {
+    await prisma.subscription.create({ data: { clientId: client.id, freeUntil: new Date(Date.now() + 3 * DAY) } })
+    await prisma.subscription.create({ data: { clientId: client2.id, freeUntil: new Date(Date.now() - 5 * DAY) } })
+    expect(await runSubscriptionReminders()).toBe(2)
+    expect(testOutbox.find((m) => m.to === client.email).subject).toContain('3')
+    expect(testOutbox.find((m) => m.to === client2.email).subject).toBe('اشتراكك في سمارت فارم خلص')
+    expect(await runSubscriptionReminders()).toBe(0)
+  })
+
+  it('weekly report: Sunday 08:00 Cairo, only for users who turned it on, once a week', async () => {
+    expect(weeklyReportDue(new Date('2026-12-20T06:30:00Z'))).toBe(true) // Sunday 08:30 Cairo
+    expect(weeklyReportDue(new Date('2026-12-20T05:30:00Z'))).toBe(false) // 07:30
+    expect(weeklyReportDue(new Date('2026-12-21T06:30:00Z'))).toBe(false) // Monday
+    await prisma.user.update({ where: { id: member.id }, data: { notificationPrefs: { email: true, inApp: true, weeklyReport: true } } })
+    await prisma.irrigationRun.create({
+      data: { farmId: farm.id, plotId: plot.id, piRunId: 'w1', source: 'MANUAL', status: 'DONE', deliveredLiters: 2.5, startedAt: new Date(Date.now() - DAY), createdAt: new Date(Date.now() - DAY) },
+    })
+    expect(await runWeeklyReports(new Date(), { force: true })).toBe(1)
+    const mail = testOutbox.at(-1)
+    expect(mail.to).toBe(member.email)
+    expect(mail.text).toContain(farm.name)
+    expect(mail.text).toContain('2.5 لتر')
+    expect(await runWeeklyReports(new Date(), { force: true })).toBe(0)
+  })
+})
