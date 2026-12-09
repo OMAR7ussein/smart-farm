@@ -1,0 +1,649 @@
+// Smart Farm — database schema (PostgreSQL).
+//
+// Accounts & permissions, farms/plots, Pi controllers & devices, telemetry,
+// irrigation (commands, runs, schedules), alerts, audit log, and platform
+// subscriptions (plans, payments, discounts, Owner settings).
+//
+// Conventions:
+// - Every row that belongs to a farm carries farmId, so tenant isolation is a
+//   single `where: { farmId }` on every query.
+// - Times are stored in UTC (timestamptz). Schedules keep their wall-clock
+//   time as text ("HH:mm") because they run in the Pi's local time zone
+//   (Farm.timezone, Africa/Cairo by default).
+// - User-facing text (alerts, audit entries) is stored as a code + params,
+//   never as a sentence, so it can be shown in Arabic or English.
+// - Field names that come from the Pi follow pi/docs/MQTT.md (the contract).
+
+generator client {
+  // Plain-JS (CommonJS) client: runs on any Node >= 20.19 without TypeScript support.
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Accounts ─────────────────────────────
+
+enum Role {
+  OWNER // platform owner — exactly one; nobody can edit/disable/delete it
+  ADMIN
+  CLIENT // farm owner
+  MEMBER // invited by a Client, per-plot permissions
+}
+
+enum Language {
+  AR
+  EN
+}
+
+enum Theme {
+  SYSTEM
+  LIGHT
+  DARK
+}
+
+model User {
+  id           String  @id @default(uuid()) @db.Uuid
+  email        String  @unique // stored lower-cased
+  name         String
+  // Null until an invited user sets their own password.
+  passwordHash String?
+  role         Role
+  active       Boolean @default(true)
+
+  // CLIENT and MEMBER belong to exactly one farm; OWNER and ADMIN have none.
+  // Deleting a farm keeps its accounts (unlinked) rather than silently
+  // deleting people — the API decides what happens to them.
+  farmId String? @db.Uuid
+  farm   Farm?   @relation(fields: [farmId], references: [id], onDelete: SetNull)
+
+  // MEMBER only, farm-wide. The per-plot permissions live in PlotAccess.
+  viewDevices Boolean @default(false)
+
+  // ADMIN only, granted by the Owner (off by default): see and manage
+  // subscriptions, payments, discounts and income reports.
+  canManageSubscriptions Boolean @default(false)
+
+  // Per-user preferences (Settings / Profile pages).
+  language          Language @default(AR)
+  theme             Theme    @default(SYSTEM)
+  // { "email": bool, "inApp": bool, "weeklyReport": bool }
+  notificationPrefs Json     @default("{\"email\": true, \"inApp\": true, \"weeklyReport\": false}")
+
+  createdById  String? @db.Uuid
+  createdBy    User?   @relation("CreatedUsers", fields: [createdById], references: [id], onDelete: SetNull)
+  createdUsers User[]  @relation("CreatedUsers")
+
+  lastLoginAt DateTime? @db.Timestamptz
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @db.Timestamptz
+
+  plotAccess        PlotAccess[]
+  refreshTokens     RefreshToken[]
+  authTokens        AuthToken[]
+  commands          IrrigationCommand[]
+  schedulesCreated  Schedule[]          @relation("ScheduleCreatedBy")
+  schedulesUpdated  Schedule[]          @relation("ScheduleUpdatedBy")
+  alertsDismissed   Alert[]
+  auditEntries      AuditLog[]
+  subscription      Subscription?       @relation("SubscriptionClient")
+  paymentsSubmitted Payment[]           @relation("PaymentSubmittedBy")
+  paymentsReviewed  Payment[]           @relation("PaymentReviewedBy")
+  discountsCreated  Discount[]          @relation("DiscountCreatedBy")
+  discountsApproved Discount[]          @relation("DiscountApprovedBy")
+  discountsForMe    Discount[]          @relation("DiscountClient")
+  settingsUpdated   PlatformSetting[]
+
+  @@index([farmId])
+  @@index([role])
+}
+
+// Per-plot permissions for a MEMBER. No row = no access to that plot at all.
+model PlotAccess {
+  userId String @db.Uuid
+  plotId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plot   Plot   @relation(fields: [plotId], references: [id], onDelete: Cascade)
+
+  viewReports       Boolean @default(true)
+  controlIrrigation Boolean @default(false)
+  editPlots         Boolean @default(false)
+
+  @@id([userId, plotId])
+  @@index([plotId])
+}
+
+// Refresh tokens (JWT access tokens themselves are stateless). Only a hash is
+// stored; rotating a token revokes the old one, logout revokes it directly.
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime  @db.Timestamptz
+  revokedAt DateTime? @db.Timestamptz
+  createdAt DateTime  @default(now()) @db.Timestamptz
+  userAgent String?
+  ip        String?
+
+  @@index([userId])
+}
+
+enum AuthTokenType {
+  INVITE // new Client/Member sets their own password
+  PASSWORD_RESET // forgot-password link
+}
+
+// One-time links sent by email. Only a hash is stored.
+model AuthToken {
+  id        String        @id @default(uuid()) @db.Uuid
+  userId    String        @db.Uuid
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      AuthTokenType
+  tokenHash String        @unique
+  expiresAt DateTime      @db.Timestamptz
+  usedAt    DateTime?     @db.Timestamptz
+  createdAt DateTime      @default(now()) @db.Timestamptz
+
+  @@index([userId, type])
+}
+
+// ─────────────────────────── Farms & plots ───────────────────────────
+
+model Farm {
+  id       String  @id @default(uuid()) @db.Uuid
+  name     String
+  location String?
+  active   Boolean @default(true)
+  // IANA zone the Pi runs schedules in; used by the server to show next-run times.
+  timezone String  @default("Africa/Cairo")
+
+  // Farm-wide irrigation safety limit, sent to the Pi as config.max_run_s.
+  maxRunS Int @default(300)
+
+  // Latest snapshot from the Pi's telemetry (history lives in FarmReading / IrrigationRun).
+  tankPercent     Float?
+  tankLevelCm     Float?
+  flowLpm         Float?
+  pumpOn          Boolean   @default(false)
+  lastTelemetryAt DateTime? @db.Timestamptz
+
+  createdAt DateTime @default(now()) @db.Timestamptz
+  updatedAt DateTime @updatedAt @db.Timestamptz
+
+  users        User[]
+  plots        Plot[]
+  controller   Controller?
+  devices      Device[]
+  readings     FarmReading[]
+  commands     IrrigationCommand[]
+  runs         IrrigationRun[]
+  schedules    Schedule[]
+  alerts       Alert[]
+  auditEntries AuditLog[]
+}
+
+// What the website shows. The Pi only knows "manual" and "auto": TIMED is a
+// MANUAL plot whose Start button sends a `start` command with duration_s.
+enum IrrigationMode {
+  MANUAL
+  AUTOMATIC // Pi irrigates below moistureThreshold (config mode "auto")
+  TIMED
+}
+
+model Plot {
+  id      String @id @default(uuid()) @db.Uuid
+  farmId  String @db.Uuid
+  farm    Farm   @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  // Plot number on the Pi (1..6 on the maquette) — the "plot" field in MQTT messages.
+  channel Int
+
+  name              String
+  crop              String
+  icon              String         @default("sprout")
+  moistureThreshold Int            @default(35) // percent → config threshold_pct
+  irrigationMode    IrrigationMode @default(MANUAL)
+  durationMinutes   Int            @default(5) // default for TIMED runs
+
+  // Latest snapshot from telemetry.
+  moisture        Float? // null when the sensor failed
+  rawV            Float?
+  sensorConnected Boolean   @default(false)
+  valveOpen       Boolean   @default(false)
+  lastWateredAt   DateTime? @db.Timestamptz
+  lastReadingAt   DateTime? @db.Timestamptz
+
+  createdAt DateTime @default(now()) @db.Timestamptz
+  updatedAt DateTime @updatedAt @db.Timestamptz
+
+  access    PlotAccess[]
+  devices   Device[]
+  readings  SensorReading[]
+  commands  IrrigationCommand[]
+  runs      IrrigationRun[]
+  schedules Schedule[]
+  alerts    Alert[]
+
+  @@unique([farmId, channel])
+  @@index([farmId])
+}
+
+// ──────────────────────── Controllers & devices ────────────────────────
+
+enum DeviceStatus {
+  ONLINE
+  OFFLINE
+  MALFUNCTION
+}
+
+// A Raspberry Pi. deviceId is its MQTT username and topic prefix
+// (sf/{deviceId}/…); the secret is its MQTT password (only a hash is kept
+// here). An Admin links it to one farm; the server then accepts its data for
+// that farm only.
+model Controller {
+  id         String       @id @default(uuid()) @db.Uuid
+  deviceId   String       @unique // e.g. "dev-001" — pi config: device.id
+  secretHash String
+  name       String       @default("Raspberry Pi 4 Controller")
+  farmId     String?      @unique @db.Uuid // one controller per farm
+  farm       Farm?        @relation(fields: [farmId], references: [id], onDelete: SetNull)
+  status     DeviceStatus @default(OFFLINE)
+  lastSeenAt DateTime?    @db.Timestamptz // any message (heartbeat, telemetry, …)
+  // From the retained `status` message.
+  version    String?
+  simulated  Boolean      @default(false)
+  createdAt  DateTime     @default(now()) @db.Timestamptz
+  updatedAt  DateTime     @updatedAt @db.Timestamptz
+
+  devices Device[]
+  alerts  Alert[]
+}
+
+enum DeviceType {
+  ADC
+  SENSOR
+  ACTUATOR
+}
+
+// Components wired to a controller (ADS1115s, sensors, valves, pump). They
+// don't talk to the server themselves — their status is derived from the Pi.
+model Device {
+  id           String       @id @default(uuid()) @db.Uuid
+  farmId       String       @db.Uuid
+  farm         Farm         @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  controllerId String?      @db.Uuid
+  controller   Controller?  @relation(fields: [controllerId], references: [id], onDelete: SetNull)
+  plotId       String?      @db.Uuid
+  plot         Plot?        @relation(fields: [plotId], references: [id], onDelete: SetNull)
+  name         String
+  type         DeviceType
+  // Stable key, e.g. "moisture-1", "valve-3", "pump", "flow", "tank-level".
+  key          String
+  status       DeviceStatus @default(OFFLINE)
+  lastSeenAt   DateTime?    @db.Timestamptz
+  createdAt    DateTime     @default(now()) @db.Timestamptz
+
+  @@unique([farmId, key])
+  @@index([farmId])
+}
+
+// ───────────────────────────── Telemetry ─────────────────────────────
+// recordedAt is the Pi's `ts`. Telemetry buffered while the Pi was offline is
+// re-sent later with its original ts; the unique constraints make re-sends
+// idempotent and let late (older) messages be stored without overwriting the
+// latest snapshot.
+
+model SensorReading {
+  id         BigInt   @id @default(autoincrement())
+  plotId     String   @db.Uuid
+  plot       Plot     @relation(fields: [plotId], references: [id], onDelete: Cascade)
+  moisture   Float? // moisture_pct (null = sensor failed)
+  rawV       Float? // raw_v
+  valveOpen  Boolean  @default(false)
+  recordedAt DateTime @db.Timestamptz
+  receivedAt DateTime @default(now()) @db.Timestamptz
+
+  @@unique([plotId, recordedAt])
+}
+
+model FarmReading {
+  id          BigInt   @id @default(autoincrement())
+  farmId      String   @db.Uuid
+  farm        Farm     @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  tankPercent Float? // tank_pct
+  tankLevelCm Float? // tank_level_cm (water height in the tank)
+  flowLpm     Float? // flow_lpm
+  pumpOn      Boolean  @default(false)
+  recordedAt  DateTime @db.Timestamptz
+  receivedAt  DateTime @default(now()) @db.Timestamptz
+
+  @@unique([farmId, recordedAt])
+}
+
+// ──────────────────────────── Irrigation ────────────────────────────
+
+// MQTT `cmd` types. Mode/threshold/max_run_s changes are not commands: they go
+// out in the retained `config` message (and are recorded in the audit log).
+enum CommandType {
+  START // with liters, duration_s, or neither (until stop / max_run_s)
+  STOP
+  STOP_ALL
+  SYNC
+}
+
+enum CommandStatus {
+  SENT // published over MQTT
+  ACKED // Pi answered ok: true
+  REJECTED // Pi answered ok: false (error holds its code, e.g. "already_queued")
+  EXPIRED // no ack in time
+}
+
+// A command sent from the website to the Pi. id is the MQTT cmd_id.
+model IrrigationCommand {
+  id         String        @id @default(uuid()) @db.Uuid
+  farmId     String        @db.Uuid
+  farm       Farm          @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  plotId     String?       @db.Uuid
+  plot       Plot?         @relation(fields: [plotId], references: [id], onDelete: SetNull)
+  type       CommandType
+  // The exact JSON published (liters / duration_s / meta …).
+  payload    Json          @default("{}")
+  status     CommandStatus @default(SENT)
+  error      String?
+  issuedById String?       @db.Uuid
+  issuedBy   User?         @relation(fields: [issuedById], references: [id], onDelete: SetNull)
+  createdAt  DateTime      @default(now()) @db.Timestamptz
+  ackedAt    DateTime?     @db.Timestamptz
+
+  runs IrrigationRun[]
+
+  @@index([farmId, createdAt])
+}
+
+enum RunSource {
+  MANUAL // "manual"
+  TIMED // "timed"
+  AUTOMATIC // "auto"
+  SCHEDULED // "schedule"
+}
+
+enum RunStatus {
+  RUNNING // run_started received, run_finished not yet
+  DONE
+  STOPPED_EARLY
+  FAILED
+  SKIPPED
+}
+
+// One watering of one plot, from the Pi's run_started / run_finished events.
+// This is the irrigation history in the UI and the source of water-usage reports.
+model IrrigationRun {
+  id     String @id @default(uuid()) @db.Uuid
+  farmId String @db.Uuid
+  farm   Farm   @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  plotId String @db.Uuid
+  plot   Plot   @relation(fields: [plotId], references: [id], onDelete: Cascade)
+
+  piRunId String // run_id
+  source  RunSource
+  status  RunStatus
+  // run_finished.reason: user_stop | max_duration | no_flow | tank_empty | plot_disabled |
+  // plot_busy | cancelled | missed_device_off | device_shutdown
+  reason  String?
+
+  scheduleId String?            @db.Uuid
+  schedule   Schedule?          @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  occurrence String? // e.g. "<scheduleId>@2026-12-20T06:30"
+  commandId  String?            @db.Uuid // cmd_id
+  command    IrrigationCommand? @relation(fields: [commandId], references: [id], onDelete: SetNull)
+  meta       Json               @default("{}") // passed through by the Pi (user id, moisture …)
+
+  targetLiters    Float?
+  durationS       Float?
+  deliveredLiters Float? // liters
+  startedAt       DateTime? @db.Timestamptz // null for runs skipped before starting
+  endedAt         DateTime? @db.Timestamptz
+  createdAt       DateTime  @default(now()) @db.Timestamptz
+
+  @@unique([farmId, piRunId])
+  @@index([farmId, startedAt])
+  @@index([plotId, startedAt])
+}
+
+enum ScheduleRepeat {
+  ONCE
+  DAILY
+  WEEKLY
+}
+
+// Scheduled irrigation: deliver `liters` to a plot at `startTime` (Pi local
+// time). The full list is published retained on sf/{deviceId}/schedules and
+// the Pi runs it even when the server is down.
+model Schedule {
+  id     String @id @default(uuid()) @db.Uuid
+  farmId String @db.Uuid
+  farm   Farm   @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  plotId String @db.Uuid
+  plot   Plot   @relation(fields: [plotId], references: [id], onDelete: Cascade)
+
+  startTime String // "HH:mm", 24-hour, in Farm.timezone → "time"
+  liters    Float
+  repeat    ScheduleRepeat
+  onceDate  DateTime?      @db.Date // ONCE → "date"
+  weekdays  Int[] // WEEKLY: 0 = Sunday … 6 = Saturday
+  startDate DateTime?      @db.Date // optional, DAILY / WEEKLY
+  endDate   DateTime?      @db.Date // optional, DAILY / WEEKLY
+  paused    Boolean        @default(false)
+
+  createdById String?  @db.Uuid
+  createdBy   User?    @relation("ScheduleCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById String?  @db.Uuid
+  updatedBy   User?    @relation("ScheduleUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now()) @db.Timestamptz
+  updatedAt   DateTime @updatedAt @db.Timestamptz
+
+  runs IrrigationRun[]
+
+  @@index([farmId])
+  @@index([plotId])
+}
+
+// ─────────────────────────────── Alerts ───────────────────────────────
+
+enum AlertType {
+  // From the Pi (alert.kind)
+  TANK_LOW
+  SENSOR_FAULT
+  IRRIGATION_FAILED
+  IRRIGATION_STOPPED_EARLY
+  IRRIGATION_SKIPPED
+  // Raised by the server
+  LOW_MOISTURE // moisture below the plot's threshold
+  CONTROLLER_OFFLINE // no heartbeat for ~90 s
+}
+
+enum AlertSeverity {
+  CRITICAL
+  WARNING
+  INFO
+}
+
+model Alert {
+  id            String        @id @default(uuid()) @db.Uuid
+  farmId        String        @db.Uuid
+  farm          Farm          @relation(fields: [farmId], references: [id], onDelete: Cascade)
+  plotId        String?       @db.Uuid
+  plot          Plot?         @relation(fields: [plotId], references: [id], onDelete: Cascade)
+  controllerId  String?       @db.Uuid
+  controller    Controller?   @relation(fields: [controllerId], references: [id], onDelete: SetNull)
+  type          AlertType
+  severity      AlertSeverity
+  // Values for the translated message, e.g. { "moisture": 18 } or { "reason": "no_flow", "runId": "…" }.
+  params        Json          @default("{}")
+  createdAt     DateTime      @default(now()) @db.Timestamptz
+  dismissedAt   DateTime?     @db.Timestamptz
+  dismissedById String?       @db.Uuid
+  dismissedBy   User?         @relation(fields: [dismissedById], references: [id], onDelete: SetNull)
+
+  @@index([farmId, dismissedAt])
+}
+
+// ───────────────────────────── Audit log ─────────────────────────────
+
+// Who did what and when: irrigation commands, schedule changes, account and
+// permission changes, device linking, subscription decisions …
+// Never updated or deleted by the app.
+model AuditLog {
+  id         BigInt   @id @default(autoincrement())
+  actorId    String?  @db.Uuid
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  // Kept as text so the entry still reads correctly after the user is deleted.
+  actorEmail String?
+  farmId     String?  @db.Uuid
+  farm       Farm?    @relation(fields: [farmId], references: [id], onDelete: SetNull)
+  action     String // e.g. "irrigation.start", "schedule.update", "user.permissions.update"
+  entityType String?
+  entityId   String?
+  details    Json     @default("{}")
+  ip         String?
+  createdAt  DateTime @default(now()) @db.Timestamptz
+
+  @@index([farmId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([createdAt])
+}
+
+// ─────────────────────── Platform subscriptions ───────────────────────
+// Manual payments for now (InstaPay / Vodafone Cash + screenshot). Prices,
+// packages, payment numbers and the trial/notice/grace periods are all
+// Owner-configurable — nothing about money is hard-coded.
+
+// Owner-editable platform settings, one row per key, e.g.
+// "payment.instapay", "payment.vodafoneCash", "subscription.trialDays" (7),
+// "subscription.noticeDays" (5), "subscription.graceDays" (2),
+// "subscription.reviewHoldHours" (48).
+model PlatformSetting {
+  key         String   @id
+  value       Json
+  updatedById String?  @db.Uuid
+  updatedBy   User?    @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+  updatedAt   DateTime @updatedAt @db.Timestamptz
+}
+
+// A package a Client can pay for (defined by the Owner). One payment = one month.
+model Plan {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  price     Decimal  @db.Decimal(12, 2)
+  currency  String   @default("EGP")
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz
+  updatedAt DateTime @updatedAt @db.Timestamptz
+
+  subscriptions Subscription[]
+  payments      Payment[]
+}
+
+// One per Client. The status shown in the UI (trial / active / notice /
+// grace / expired) is computed from these dates and the platform settings.
+model Subscription {
+  id       String  @id @default(uuid()) @db.Uuid
+  clientId String  @unique @db.Uuid
+  client   User    @relation("SubscriptionClient", fields: [clientId], references: [id], onDelete: Cascade)
+  planId   String? @db.Uuid
+  plan     Plan?   @relation(fields: [planId], references: [id], onDelete: SetNull)
+
+  // The one-time free trial (or a custom free period set by the Owner / a permitted Admin).
+  freeUntil DateTime? @db.Timestamptz
+  // End of the paid period; extended by each approved payment.
+  paidUntil DateTime? @db.Timestamptz
+
+  createdAt DateTime @default(now()) @db.Timestamptz
+  updatedAt DateTime @updatedAt @db.Timestamptz
+
+  payments Payment[]
+}
+
+enum PaymentMethod {
+  INSTAPAY
+  VODAFONE_CASH
+}
+
+enum PaymentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model Payment {
+  id             String       @id @default(uuid()) @db.Uuid
+  subscriptionId String       @db.Uuid
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  planId         String?      @db.Uuid
+  plan           Plan?        @relation(fields: [planId], references: [id], onDelete: SetNull)
+  submittedById  String?      @db.Uuid
+  submittedBy    User?        @relation("PaymentSubmittedBy", fields: [submittedById], references: [id], onDelete: SetNull)
+
+  method         PaymentMethod
+  amount         Decimal       @db.Decimal(12, 2) // what the Client says they paid
+  currency       String        @default("EGP")
+  screenshotPath String // stored on disk under server/uploads, never served publicly
+  reference      String? // transaction number the Client typed, if any
+  discountId     String?       @db.Uuid
+  discount       Discount?     @relation(fields: [discountId], references: [id], onDelete: SetNull)
+
+  status       PaymentStatus @default(PENDING)
+  rejectReason String? // required when REJECTED, shown to the Client
+  reviewedById String?       @db.Uuid
+  reviewedBy   User?         @relation("PaymentReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt   DateTime?     @db.Timestamptz
+  // The month this payment covered once approved.
+  periodStart  DateTime?     @db.Timestamptz
+  periodEnd    DateTime?     @db.Timestamptz
+
+  createdAt DateTime @default(now()) @db.Timestamptz
+
+  @@index([status, createdAt])
+  @@index([subscriptionId, createdAt])
+}
+
+enum DiscountKind {
+  DIRECT // given by management to one Client
+  CODE // a code the Client enters
+}
+
+enum DiscountStatus {
+  PENDING_APPROVAL // created by an Admin, waiting for the Owner
+  ACTIVE
+  REJECTED
+  DISABLED
+}
+
+model Discount {
+  id         String         @id @default(uuid()) @db.Uuid
+  kind       DiscountKind
+  code       String?        @unique // CODE only, stored upper-cased
+  clientId   String?        @db.Uuid // DIRECT only
+  client     User?          @relation("DiscountClient", fields: [clientId], references: [id], onDelete: Cascade)
+  // Exactly one of the two is set.
+  percentOff Int?
+  amountOff  Decimal?       @db.Decimal(12, 2)
+  reason     String // required for every discount
+  status     DiscountStatus
+  maxUses    Int?
+  usedCount  Int            @default(0)
+  validUntil DateTime?      @db.Timestamptz
+
+  createdById  String?   @db.Uuid
+  createdBy    User?     @relation("DiscountCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  approvedById String?   @db.Uuid
+  approvedBy   User?     @relation("DiscountApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedAt   DateTime? @db.Timestamptz
+  createdAt    DateTime  @default(now()) @db.Timestamptz
+
+  payments Payment[]
+
+  @@index([clientId])
+}

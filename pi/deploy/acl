@@ -1,0 +1,7 @@
+# /etc/mosquitto/acl
+# The server account can read and write every device's topics
+user server
+topic readwrite sf/#
+
+# Each device can only use its own topics (%u = its MQTT username = device id)
+pattern readwrite sf/%u/#

@@ -1,0 +1,5 @@
+-r requirements.txt
+gpiozero>=2.0
+lgpio
+adafruit-blinka
+adafruit-circuitpython-ads1x15

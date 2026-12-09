@@ -1,0 +1,15 @@
+[Unit]
+Description=Smart Farm irrigation controller
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/smartfarm/pi
+ExecStart=/home/pi/smartfarm/pi/.venv/bin/python main.py config.yaml
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

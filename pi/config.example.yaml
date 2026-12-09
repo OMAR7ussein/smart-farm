@@ -1,0 +1,52 @@
+# Copy to config.yaml and edit. Every measurement is in cm.
+device:
+  id: dev-001            # must match the device registered by the Admin on the website
+  secret: change-me      # MQTT password for this device (from the website)
+  timezone: Africa/Cairo
+
+mqtt:
+  host: localhost        # broker address (Mosquitto on the Pi = localhost)
+  port: 1883             # 8883 with TLS
+  tls: false
+  ca_file: null          # path to CA certificate when tls: true
+
+plots: 6
+
+hardware:
+  relay_active_low: true          # most relay boards turn ON with a LOW signal
+  valve_pins: [17, 27, 22, 23, 24, 25]   # BCM GPIO numbers, plot 1..6
+  pump_pin: 5
+  flow_pin: 6                     # through a voltage divider (sensor output is 5 V)
+  ultrasonic: {trigger_pin: 16, echo_pin: 26}   # echo through a voltage divider
+  moisture_channels:              # [I2C address, ADS1115 channel] for plot 1..6
+    - [0x48, 0]
+    - [0x48, 1]
+    - [0x48, 2]
+    - [0x48, 3]
+    - [0x49, 0]
+    - [0x49, 1]
+
+calibration:
+  # Run tools/calibrate_moisture.py and paste the numbers here (sensor in dry air / in water)
+  moisture:
+    - {dry_v: 2.20, wet_v: 0.95}
+    - {dry_v: 2.20, wet_v: 0.95}
+    - {dry_v: 2.20, wet_v: 0.95}
+    - {dry_v: 2.20, wet_v: 0.95}
+    - {dry_v: 2.20, wet_v: 0.95}
+    - {dry_v: 2.20, wet_v: 0.95}
+  flow_pulses_per_liter: 450      # measure with tools/test_flow.py
+  tank:
+    distance_full_cm: 4.0         # ultrasonic -> water surface when the tank is full
+    distance_empty_cm: 22.0       # ultrasonic -> tank bottom (empty)
+
+# Defaults only — the website overrides these through the "config" topic
+irrigation:
+  max_run_s: 300
+  min_tank_pct: 10
+  no_flow_timeout_s: 15
+
+simulator:
+  speed: 1.0
+  flow_lpm: 1.8
+  tank_liters: 3.0

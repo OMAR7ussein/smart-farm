@@ -1,0 +1,6 @@
+data/
+config.yaml
+__pycache__/
+*.pyc
+.venv/
+config.sim.yaml

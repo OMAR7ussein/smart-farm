@@ -1,0 +1,60 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-display: 'Space Grotesk', system-ui, sans-serif;
+
+  /* Smart Farm palette: off-white canvas, forest/emerald accent, near-black-green sidebar */
+  --color-canvas: #F6F7F3;
+  --color-surface: #FFFFFF;
+  --color-border: #E3E7E1;
+  --color-ink: #122017;
+  --color-muted: #6B7A70;
+  --color-sidebar: #122017;
+  --color-sidebar-border: #22352A;
+  --color-sidebar-muted: #8CA093;
+  --color-sidebar-item: #CBD6CE;
+
+  --color-accent-50: #E9F5EE;
+  --color-accent-100: #CFE8DB;
+  --color-accent-400: #4FCB8C;
+  --color-accent-500: #1E8E5A;
+  --color-accent-600: #156B44;
+
+  --color-warn-50: #FDF3E2;
+  --color-warn-500: #C8862A;
+
+  --color-danger-50: #FBEAEA;
+  --color-danger-500: #B3331C;
+}
+
+:root {
+  color-scheme: light;
+}
+
+@keyframes toast-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.toast-pop-in {
+  animation: toast-pop-in 180ms ease-out;
+}
+
+body {
+  margin: 0;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+h1, h2, h3, h4 {
+  font-family: var(--font-display);
+}
