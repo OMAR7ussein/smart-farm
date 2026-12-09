@@ -51,6 +51,7 @@ export function serializePayment(p, { forClient = false } = {}) {
     periodEnd: p.periodEnd,
     createdAt: p.createdAt,
     reviewedAt: p.reviewedAt,
+    receipt: p.receipt ? { id: p.receipt.id, number: p.receipt.number } : null,
   }
   if (forClient) return out
   return {

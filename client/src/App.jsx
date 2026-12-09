@@ -18,6 +18,8 @@ import { Users } from './pages/Users'
 import { Subscription } from './pages/Subscription'
 import { Billing } from './pages/Billing'
 import { IncomePrint } from './pages/IncomePrint'
+import { ReceiptPrint } from './pages/ReceiptPrint'
+import { canManageSubscriptions } from './shell/access'
 import { Audit } from './pages/Audit'
 import { Settings } from './pages/Settings'
 
@@ -26,6 +28,12 @@ function Guard({ path, children }) {
   const { user } = useAuth()
   const entry = NAV.find((n) => n.to === path)
   return entry && !entry.show(user) ? <NotFound /> : children
+}
+
+/** Receipts: Clients (their own) and subscription managers (the server checks which). */
+function ReceiptGuard({ children }) {
+  const { user } = useAuth()
+  return user.role === 'CLIENT' || canManageSubscriptions(user) ? children : <NotFound />
 }
 
 const PAGES = [
@@ -80,6 +88,14 @@ export default function App() {
                     <Guard path="/billing">
                       <IncomePrint />
                     </Guard>
+                  }
+                />
+                <Route
+                  path="/receipts/:id"
+                  element={
+                    <ReceiptGuard>
+                      <ReceiptPrint />
+                    </ReceiptGuard>
                   }
                 />
                 <Route path="*" element={<NotFound />} />

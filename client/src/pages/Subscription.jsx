@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, apiBlob } from '../api/client'
+import { Link } from 'react-router-dom'
 import { useI18n } from '../i18n/I18nProvider'
 import { useFarm } from '../shell/FarmProvider'
 import { Badge } from '../ui/Badge'
@@ -182,7 +183,7 @@ export function PaymentsTable({ payments, showClient = false, actions }) {
   if (!payments.length) return <Empty className="px-4 py-3">{t('payments.none')}</Empty>
   return (
     <>
-      <Table minWidth={showClient ? 900 : 640}>
+      <Table minWidth={showClient ? 980 : 720}>
         <THead>
           <Th>{t('payments.col.date')}</Th>
           {showClient && <Th>{t('payments.col.client')}</Th>}
@@ -190,6 +191,7 @@ export function PaymentsTable({ payments, showClient = false, actions }) {
           <Th end>{t('payments.col.amount')}</Th>
           <Th>{t('payments.col.status')}</Th>
           <Th>{t('payments.col.period')}</Th>
+          <Th>{t('payments.col.receipt')}</Th>
           <Th end>
             <span className="sr-only">{t('common.actions')}</span>
           </Th>
@@ -221,6 +223,20 @@ export function PaymentsTable({ payments, showClient = false, actions }) {
                 {p.rejectReason && <p className="mt-0.5 max-w-60 text-xs text-bad">{p.rejectReason}</p>}
               </Td>
               <Td className="num text-sm text-ink-2">{p.periodStart ? `${fmt.date(p.periodStart)} – ${fmt.date(p.periodEnd)}` : '—'}</Td>
+              <Td className="text-sm whitespace-nowrap">
+                {p.receipt ? (
+                  <Link
+                    to={`/receipts/${p.receipt.id}`}
+                    dir="ltr"
+                    className="font-semibold text-primary hover:underline"
+                    aria-label={t('payments.openReceipt', { number: p.receipt.number })}
+                  >
+                    {p.receipt.number}
+                  </Link>
+                ) : (
+                  <span className="text-muted">—</span>
+                )}
+              </Td>
               <Td end>
                 <div className="flex justify-end gap-1">
                   <Button variant="quiet" size="sm" onClick={() => setViewing(p)}>

@@ -16,6 +16,7 @@ import {
 import { sendPaymentApprovedEmail, sendPaymentRejectedEmail } from '../services/emails.js'
 import { incomeReport, incomeWorkbook } from '../services/income.js'
 import { audit } from '../services/audit.js'
+import { issueReceipt } from '../services/receipts.js'
 import { serializeDiscount, serializePayment, serializeStatus } from './billingSerializers.js'
 
 // Managing subscriptions: the Owner, and Admins the Owner gave the
@@ -30,7 +31,9 @@ billingRouter.use(authenticate, (req, res, next) => {
 })
 
 const reason = z.string().trim().min(3).max(500)
-const paymentInclude = { discount: true, subscription: { include: { client: { include: { farm: { select: { name: true } } } } } } }
+// What a receipt copies from its payment; the lists also show the receipt.
+const receiptSource = { discount: true, subscription: { include: { client: { include: { farm: { select: { name: true } } } } } } }
+const paymentInclude = { ...receiptSource, receipt: { select: { id: true, number: true } } }
 
 // ───────────────────────────── subscriptions ─────────────────────────────
 
@@ -107,7 +110,7 @@ async function loadPending(id) {
 billingRouter.post('/payments/:id/approve', validate({ params: idParams }), async (req, res) => {
   const pending = await loadPending(req.params.id)
   const now = new Date()
-  const payment = await prisma.$transaction(async (tx) => {
+  await prisma.$transaction(async (tx) => {
     // Re-read inside the transaction so two reviewers can't both approve.
     const sub = await tx.subscription.findUnique({ where: { id: pending.subscriptionId } })
     const { periodStart, periodEnd } = paymentPeriod(sub, pending.createdAt)
@@ -118,8 +121,11 @@ billingRouter.post('/payments/:id/approve', validate({ params: idParams }), asyn
     if (!count) throw new HttpError(409, 'PAYMENT_ALREADY_REVIEWED')
     await tx.subscription.update({ where: { id: sub.id }, data: { paidUntil: periodEnd } })
     if (pending.discountId) await tx.discount.update({ where: { id: pending.discountId }, data: { usedCount: { increment: 1 } } })
-    return tx.payment.findUnique({ where: { id: pending.id }, include: paymentInclude })
+    // Every approved payment gets its receipt in the same transaction.
+    const approved = await tx.payment.findUnique({ where: { id: pending.id }, include: receiptSource })
+    await issueReceipt(tx, approved, req.user, now)
   })
+  const payment = await prisma.payment.findUnique({ where: { id: pending.id }, include: paymentInclude })
   const client = payment.subscription.client
   await sendPaymentApprovedEmail(client, payment)
   await audit(req, {
@@ -127,7 +133,13 @@ billingRouter.post('/payments/:id/approve', validate({ params: idParams }), asyn
     farmId: client.farmId,
     entityType: 'payment',
     entityId: payment.id,
-    details: { clientEmail: client.email, amount: payment.amount.toFixed(2), periodStart: payment.periodStart, periodEnd: payment.periodEnd },
+    details: {
+      clientEmail: client.email,
+      amount: payment.amount.toFixed(2),
+      periodStart: payment.periodStart,
+      periodEnd: payment.periodEnd,
+      receipt: payment.receipt.number,
+    },
   })
   res.json({ payment: serializePayment(payment) })
 })

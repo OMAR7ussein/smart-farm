@@ -15,6 +15,7 @@ import {
 import { addMonth, computeStatus, paymentPeriod } from '../src/services/subscriptions.js'
 import { sniffImage, screenshotPath } from '../src/services/uploads.js'
 import { toCsv } from '../src/services/exports.js'
+import { zonedParts } from '../src/services/time.js'
 import { runSubscriptionReminders, runWeeklyReports, weeklyReportDue } from '../src/jobs.js'
 
 // Step 3b: subscriptions (status, read-only gate, payments + screenshots,
@@ -279,6 +280,86 @@ describe('discounts, settings, free periods', () => {
     expect(xlsx.headers['content-type']).toContain('spreadsheetml')
     expect(xlsx.body.subarray(0, 2).toString()).toBe('PK')
     expect((await as.admin.get('/api/billing/reports/income')).status).toBe(403)
+  })
+})
+
+describe('receipts (step 4b)', () => {
+  const year = () => zonedParts(new Date(), 'Africa/Cairo').year
+  const approve = async (who, paymentId) => (await as[who].post(`/api/billing/payments/${paymentId}/approve`)).body.payment
+
+  it('every approved payment gets a receipt with a sequential number and all the details', async () => {
+    await as.owner.post('/api/billing/discounts', { kind: 'DIRECT', clientId: client.id, percentOff: 20, reason: 'Early customer' })
+    const { payment } = (await sendPayment(tokens.client, { method: 'VODAFONE_CASH', amount: '120', reference: 'VC-77' })).body
+    expect(payment.receipt).toBeNull()
+    const approved = await approve('adminBilling', payment.id)
+    expect(approved.receipt.number).toBe(`SF-${year()}-0001`)
+
+    const res = await as.client.get(`/api/receipts/${approved.receipt.id}`)
+    expect(res.status).toBe(200)
+    expect(res.headers['cache-control']).toContain('no-store')
+    expect(res.body.receipt).toMatchObject({
+      number: `SF-${year()}-0001`,
+      paymentId: payment.id,
+      client: { name: client.name, email: client.email },
+      farmName: farm.name,
+      periodStart: approved.periodStart,
+      periodEnd: approved.periodEnd,
+      method: 'VODAFONE_CASH',
+      amount: '120.00',
+      currency: 'EGP',
+      reference: 'VC-77',
+      discount: { percentOff: 20, amountOff: null, reason: 'Early customer' },
+      approvedBy: adminBilling.name,
+    })
+    expect(JSON.stringify(res.body)).not.toContain('screenshot')
+
+    // The next approval (another Client) takes the next number; a rejected payment gets none.
+    const p2 = (await sendPayment(tokens.client2)).body.payment
+    expect((await approve('owner', p2.id)).receipt.number).toBe(`SF-${year()}-0002`)
+    expect((await as.client.post('/api/billing/payments/x/approve')).status).toBe(403)
+    const p3 = (await sendPayment(tokens.client)).body.payment
+    const rejected = (await as.owner.post(`/api/billing/payments/${p3.id}/reject`, { reason: 'Amount not received' })).body.payment
+    expect(rejected.receipt).toBeNull()
+    expect(await prisma.receipt.count()).toBe(2)
+
+    // Listed with the payment: the Client's Subscription page and the managers' payments list.
+    const mine = (await as.client.get('/api/subscription')).body.payments
+    expect(mine.find((p) => p.id === payment.id).receipt).toEqual(approved.receipt)
+    const all = (await as.owner.get('/api/billing/payments?status=APPROVED')).body.payments
+    expect(all.map((p) => p.receipt.number).sort()).toEqual([`SF-${year()}-0001`, `SF-${year()}-0002`])
+    expect(await prisma.auditLog.count({ where: { action: 'payment.approve', details: { path: ['receipt'], equals: `SF-${year()}-0001` } } })).toBe(1)
+  })
+
+  it('visible to its Client, the Owner and permitted Admins only', async () => {
+    const { payment } = (await sendPayment(tokens.client)).body
+    const { receipt } = await approve('owner', payment.id)
+    const url = `/api/receipts/${receipt.id}`
+    for (const who of ['client', 'owner', 'adminBilling']) expect((await as[who].get(url)).status, who).toBe(200)
+    for (const who of ['admin', 'client2', 'member']) expect((await as[who].get(url)).status, who).toBe(404)
+    expect((await request(app).get(url)).status).toBe(401)
+    expect((await as.client.get('/api/receipts/not-a-uuid')).status).toBe(400)
+  })
+
+  it('numbers are never reused, and an issued receipt never changes', async () => {
+    const first = await approve('owner', (await sendPayment(tokens.client2)).body.payment.id)
+    // Deleting the Client deletes their payments, but the receipt and its number stay.
+    await prisma.user.delete({ where: { id: client2.id } })
+    const kept = await prisma.receipt.findUnique({ where: { id: first.receipt.id } })
+    expect(kept).toMatchObject({ number: `SF-${year()}-0001`, paymentId: null, clientId: null, clientName: client2.name })
+    expect((await as.owner.get(`/api/receipts/${kept.id}`)).status).toBe(200)
+
+    await prisma.farm.update({ where: { id: farm.id }, data: { name: 'Renamed' } })
+    const second = await approve('owner', (await sendPayment(tokens.client)).body.payment.id)
+    expect(second.receipt.number).toBe(`SF-${year()}-0002`)
+    await prisma.farm.update({ where: { id: farm.id }, data: { name: 'Renamed again' } })
+    expect((await as.client.get(`/api/receipts/${second.receipt.id}`)).body.receipt.farmName).toBe('Renamed')
+  })
+
+  it('two approvals at the same moment get different numbers', async () => {
+    const a = (await sendPayment(tokens.client)).body.payment
+    const b = (await sendPayment(tokens.client2)).body.payment
+    const [ra, rb] = await Promise.all([approve('owner', a.id), approve('adminBilling', b.id)])
+    expect([ra.receipt.number, rb.receipt.number].sort()).toEqual([`SF-${year()}-0001`, `SF-${year()}-0002`])
   })
 })
 

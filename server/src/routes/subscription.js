@@ -16,6 +16,7 @@ import {
 } from '../services/subscriptions.js'
 import { MAX_SCREENSHOT_BYTES, deleteScreenshot, saveScreenshot, screenshotPath } from '../services/uploads.js'
 import { audit } from '../services/audit.js'
+import { serializeReceipt } from '../services/receipts.js'
 import { serializeDiscount, serializePayment, serializeStatus } from './billingSerializers.js'
 
 // The Client's side of subscriptions: see the status and the payment
@@ -40,7 +41,12 @@ subscriptionRouter.get('/subscription', authenticate, async (req, res) => {
   const settings = await getBillingSettings()
   const status = await clientStatus(u, settings)
   const [payments, discounts] = await Promise.all([
-    prisma.payment.findMany({ where: { subscriptionId: status.subscription.id }, include: { discount: true }, orderBy: { createdAt: 'desc' }, take: 50 }),
+    prisma.payment.findMany({
+      where: { subscriptionId: status.subscription.id },
+      include: { discount: true, receipt: { select: { id: true, number: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    }),
     prisma.discount.findMany({ where: { kind: 'DIRECT', clientId: u.id, status: 'ACTIVE' } }),
   ])
   res.json({
@@ -131,4 +137,14 @@ subscriptionRouter.get('/payments/:id/screenshot', authenticate, validate({ para
   res.sendFile(screenshotPath(payment.screenshotPath), (err) => {
     if (err && !res.headersSent) res.status(404).json({ error: { code: 'FILE_NOT_FOUND' } })
   })
+})
+
+// A receipt: the Client it was issued to, the Owner, and Admins with the
+// subscriptions permission. Anyone else gets 404, so ids reveal nothing.
+subscriptionRouter.get('/receipts/:id', authenticate, validate({ params: idParams }), async (req, res) => {
+  const receipt = await prisma.receipt.findUnique({ where: { id: req.params.id } })
+  const allowed = receipt && (canManageSubscriptions(req.user) || (receipt.clientId !== null && receipt.clientId === req.user.id))
+  if (!allowed) throw new HttpError(404, 'RECEIPT_NOT_FOUND')
+  res.set('Cache-Control', 'private, no-store')
+  res.json({ receipt: serializeReceipt(receipt) })
 })
