@@ -36,6 +36,17 @@ npm run db:seed               # Owner account (+ demo farm, accounts and Pi if S
 npm run dev                   # http://localhost:4000/api/health
 ```
 
+With `SMTP_HOST` empty, emails (invites, password resets) are not sent: their text, including the link, is printed in the server log.
+
+### Tests
+
+The tests use their own database (`TEST_DATABASE_URL`, its name must end in `_test`). The first run creates it (the `smartfarm` user has `CREATEDB`) and applies the migrations; tables are emptied between tests. Never point it at a real database.
+
+```powershell
+cd server
+npm test
+```
+
 ## 3. Client
 
 ```bash

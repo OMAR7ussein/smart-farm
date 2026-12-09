@@ -38,6 +38,11 @@ export function errorHandler(err, req, res, next) {
   if (err.type === 'entity.too.large') {
     return res.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE' } })
   }
+  // Database constraint races that slipped past the route's own checks.
+  if (err.name === 'PrismaClientKnownRequestError') {
+    if (err.code === 'P2002') return res.status(409).json({ error: { code: 'CONFLICT' } })
+    if (err.code === 'P2025') return res.status(404).json({ error: { code: 'NOT_FOUND' } })
+  }
 
   req.log?.error({ err }, 'Unhandled error')
   res.status(500).json({ error: { code: 'INTERNAL_ERROR' } })

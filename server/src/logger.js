@@ -6,10 +6,10 @@ import { config } from './config.js'
 export const logger = pino({
   level: config.LOG_LEVEL,
   redact: {
-    paths: ['req.headers.authorization', 'req.headers.cookie', '*.password', '*.passwordHash', '*.token'],
+    paths: ['req.headers.authorization', 'req.headers.cookie', '*.password', '*.passwordHash', '*.temporaryPassword', '*.currentPassword', '*.newPassword', '*.token'],
     censor: '[redacted]',
   },
-  ...(config.isProduction
+  ...(config.isProduction || config.isTest
     ? {}
     : { transport: { target: 'pino-pretty', options: { colorize: true, translateTime: 'SYS:HH:MM:ss' } } }),
 })

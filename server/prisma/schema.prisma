@@ -52,6 +52,13 @@ model User {
   passwordHash String?
   role         Role
   active       Boolean @default(true)
+  // Copied into every access token (claim "tv"). Bumping it — on password
+  // change/reset, role change or disable — invalidates all existing tokens.
+  tokenVersion Int     @default(0)
+  // Set when an Owner/Admin/Client gave the account a temporary password
+  // (instead of an invite or reset email). Until the user sets their own
+  // password, the API refuses everything except /auth/me and /me/password.
+  mustChangePassword Boolean @default(false)
 
   // CLIENT and MEMBER belong to exactly one farm; OWNER and ADMIN have none.
   // Deleting a farm keeps its accounts (unlinked) rather than silently
