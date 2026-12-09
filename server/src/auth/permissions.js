@@ -96,3 +96,32 @@ export function canViewAudit(user, farmId) {
   if (isStaff(user)) return true
   return user?.role === 'CLIENT' && canAccessFarm(user, farmId)
 }
+
+/**
+ * Can the user see this plot at all (dashboard, monitoring)? Staff and the
+ * farm's Client see every plot of the farm; a Member only plots they were
+ * given any access to. `plot` needs { id, farmId }.
+ */
+export function canSeePlot(user, plot) {
+  if (!plot || !canAccessFarm(user, plot.farmId)) return false
+  if (user.role !== 'MEMBER') return true
+  return Boolean(user.plotAccess?.some((a) => a.plotId === plot.id))
+}
+
+/** Per-plot permissions as the UI needs them (all true for staff and the Client). */
+export function plotPermissions(user, plot) {
+  return Object.fromEntries(PLOT_PERMISSIONS.map((p) => [p, hasPlotPermission(user, plot, p)]))
+}
+
+/**
+ * Farm-level irrigation actions that touch every plot (stop all, re-sync the
+ * controller): staff and the farm's Client only.
+ */
+export function canControlWholeFarm(user, farmId) {
+  return canAccessFarm(user, farmId) && user.role !== 'MEMBER'
+}
+
+/** Farm settings (name, location, max run time): staff and the farm's Client. */
+export function canEditFarmSettings(user, farmId) {
+  return canAccessFarm(user, farmId) && user.role !== 'MEMBER'
+}

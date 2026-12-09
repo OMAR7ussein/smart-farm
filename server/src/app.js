@@ -1,4 +1,4 @@
-import express from 'express'
+import express, { Router } from 'express'
 import helmet from 'helmet'
 import cors from 'cors'
 import cookieParser from 'cookie-parser'
@@ -10,7 +10,17 @@ import { healthRouter } from './routes/health.js'
 import { authRouter } from './routes/auth.js'
 import { meRouter } from './routes/me.js'
 import { usersRouter } from './routes/users.js'
+import { farmsRouter } from './routes/farms.js'
+import { plotsRouter } from './routes/plots.js'
+import { controllersRouter } from './routes/controllers.js'
+import { devicesRouter } from './routes/devices.js'
+import { irrigationRouter } from './routes/irrigation.js'
+import { schedulesRouter } from './routes/schedules.js'
+import { alertsRouter } from './routes/alerts.js'
+import { reportsRouter } from './routes/reports.js'
+import { auditRouter } from './routes/audit.js'
 import { createAuthLimiters } from './middleware/rateLimit.js'
+import { authenticate } from './middleware/auth.js'
 import { errorHandler, notFound } from './middleware/errors.js'
 
 // Builds the Express app without starting it, so tests can mount it
@@ -53,10 +63,23 @@ export function createApp() {
   app.use('/api/auth', authRouter(createAuthLimiters()))
   app.use('/api/me', meRouter)
   app.use('/api/users', usersRouter)
+  app.use('/api/controllers', controllersRouter)
+  app.use('/api/audit', auditRouter)
+  app.use('/api', domainRouter())
 
   app.use('/api', notFound)
   app.use(notFound)
   app.use(errorHandler)
 
   return app
+}
+
+// Farm data. These routers mix /farms/:farmId/… and /plots/:id/… paths, so
+// authentication runs once here, for every path they serve, and nowhere else.
+function domainRouter() {
+  const r = Router()
+  r.use(['/farms', '/plots', '/devices', '/alerts', '/schedules'], authenticate)
+  r.use('/farms', farmsRouter)
+  r.use(plotsRouter, devicesRouter, irrigationRouter, schedulesRouter, alertsRouter, reportsRouter)
+  return r
 }

@@ -30,3 +30,14 @@ export const plotAccessEntry = z.object({
   editPlots: z.boolean(),
 })
 export const plotAccessList = z.array(plotAccessEntry).max(500)
+
+export const farmIdParams = z.object({ farmId: uuid })
+
+// Free text shown in the UI (farm / plot / device names, crops, locations).
+export const label = (max = 100) => z.string().trim().min(1).max(max)
+
+// Matches the Pi: 0 < liters <= 100 (pi/smartfarm/app.py).
+export const liters = z.number().positive().max(100)
+
+// Report periods offered by the UI.
+export const reportDays = z.coerce.number().int().refine((d) => [7, 14, 30].includes(d), 'DAYS_7_14_30')

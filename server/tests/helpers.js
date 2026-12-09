@@ -3,6 +3,7 @@ import { createApp } from '../src/app.js'
 import { prisma } from '../src/db.js'
 import { hashPassword } from '../src/auth/passwords.js'
 import { testOutbox } from '../src/services/mailer.js'
+import { deviceOutbox } from '../src/services/deviceLink.js'
 
 export const PASSWORD = 'correct-horse-battery'
 
@@ -19,6 +20,7 @@ export async function resetDb() {
   const list = tables.map((t) => `"public"."${t.tablename}"`).join(', ')
   await prisma.$executeRawUnsafe(`TRUNCATE TABLE ${list} RESTART IDENTITY CASCADE`)
   testOutbox.length = 0
+  deviceOutbox.length = 0
 }
 
 let counter = 0
@@ -64,4 +66,29 @@ export function tokenFromLastEmail(to) {
   return decodeURIComponent(/token=([^\s"&]+)/.exec(mail.text)[1])
 }
 
-export { prisma, request, testOutbox }
+/** A controller linked to the farm; ONLINE unless told otherwise. */
+export async function createController(farmId, extra = {}) {
+  counter += 1
+  return prisma.controller.create({
+    data: { deviceId: `dev-${counter}`, secretHash: 'x', farmId, status: 'ONLINE', ...extra },
+  })
+}
+
+/** supertest helpers bound to a token: as.get(url), as.post(url, body) … */
+export function asUser(app, token) {
+  const auth = (r) => r.set('Authorization', `Bearer ${token}`)
+  return {
+    get: (url) => auth(request(app).get(url)),
+    post: (url, body) => auth(request(app).post(url)).send(body),
+    put: (url, body) => auth(request(app).put(url)).send(body),
+    patch: (url, body) => auth(request(app).patch(url)).send(body),
+    delete: (url) => auth(request(app).delete(url)),
+  }
+}
+
+/** Last message published to an MQTT topic (in tests). */
+export function lastPublished(topic) {
+  return [...deviceOutbox].reverse().find((m) => m.topic === topic)
+}
+
+export { deviceOutbox, prisma, request, testOutbox }

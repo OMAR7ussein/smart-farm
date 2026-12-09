@@ -4,7 +4,11 @@ import {
   canManageSubscriptions,
   canManageUser,
   canViewAudit,
+  canControlWholeFarm,
+  canEditFarmSettings,
+  canSeePlot,
   canViewDevices,
+  plotPermissions,
   creatableRoles,
   hasPlotPermission,
 } from '../src/auth/permissions.js'
@@ -116,5 +120,25 @@ describe('other rules', () => {
     expect(canViewAudit(clientA, farmA.id)).toBe(true)
     expect(canViewAudit(clientA, farmB.id)).toBe(false)
     expect(canViewAudit(memberA, farmA.id)).toBe(false)
+  })
+})
+
+describe('plots visible to a user', () => {
+  it('a Member sees only plots they have any access to; staff and the Client see all of their farm', () => {
+    expect(canSeePlot(memberA, plot1)).toBe(true)
+    expect(canSeePlot(memberA, plot2)).toBe(false)
+    expect(canSeePlot(clientA, plot2)).toBe(true)
+    expect(canSeePlot(clientA, plotB)).toBe(false)
+    expect(canSeePlot(admin, plotB)).toBe(true)
+    expect(plotPermissions(memberA, plot1)).toEqual({ viewReports: true, controlIrrigation: true, editPlots: false })
+    expect(plotPermissions(clientA, plot2)).toEqual({ viewReports: true, controlIrrigation: true, editPlots: true })
+  })
+
+  it('farm-wide actions and settings: staff and the Client, never a Member', () => {
+    expect(canControlWholeFarm(clientA, farmA.id)).toBe(true)
+    expect(canControlWholeFarm(memberA, farmA.id)).toBe(false)
+    expect(canControlWholeFarm(clientB, farmA.id)).toBe(false)
+    expect(canEditFarmSettings(admin, farmB.id)).toBe(true)
+    expect(canEditFarmSettings(memberA, farmA.id)).toBe(false)
   })
 })
