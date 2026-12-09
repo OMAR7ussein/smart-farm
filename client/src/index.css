@@ -1,60 +1,241 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
-@import "tailwindcss";
+/* Cairo, bundled with the app (no external font CDN). Variable weight 200–1000. */
+@import '@fontsource-variable/cairo/wght.css';
+@import 'tailwindcss';
 
-@theme {
-  --font-sans: 'Inter', system-ui, sans-serif;
-  --font-display: 'Space Grotesk', system-ui, sans-serif;
+/* Light / dark follow <html data-theme>, set by ThemeProvider (system default). */
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
-  /* Smart Farm palette: off-white canvas, forest/emerald accent, near-black-green sidebar */
-  --color-canvas: #F6F7F3;
-  --color-surface: #FFFFFF;
-  --color-border: #E3E7E1;
-  --color-ink: #122017;
-  --color-muted: #6B7A70;
-  --color-sidebar: #122017;
-  --color-sidebar-border: #22352A;
-  --color-sidebar-muted: #8CA093;
-  --color-sidebar-item: #CBD6CE;
-
-  --color-accent-50: #E9F5EE;
-  --color-accent-100: #CFE8DB;
-  --color-accent-400: #4FCB8C;
-  --color-accent-500: #1E8E5A;
-  --color-accent-600: #156B44;
-
-  --color-warn-50: #FDF3E2;
-  --color-warn-500: #C8862A;
-
-  --color-danger-50: #FBEAEA;
-  --color-danger-500: #B3331C;
-}
-
+/*
+ * Palette: forest green on white.
+ * Every colour in the UI comes from these variables; components never use
+ * raw hex values. Dark is the same palette re-tuned for a dark grey-green
+ * ground (not an inversion): the green and status colours are lifted for
+ * contrast, and buttons switch to dark text on the lighter green.
+ */
 :root {
+  --bg: #f7f8f6; /* page background */
+  --surface: #ffffff; /* cards, tables, inputs */
+  --surface-2: #f0f3f1; /* table header, hover, quiet fills */
+  --line: #dee4e0; /* borders, dividers */
+  --line-strong: #c7d0ca;
+  --ink: #1f2a24; /* main text */
+  --ink-2: #435049; /* secondary text */
+  --muted: #5f6d64; /* labels, hints */
+
+  --primary: #2e6b45; /* primary actions, links, success */
+  --primary-hover: #245637;
+  --primary-soft: #e8f1ea; /* selected items, soft fills */
+  --on-primary: #ffffff;
+
+  --ok: #2e6b45;
+  --ok-soft: #e8f1ea;
+  --warn: #946210; /* amber text, dark enough to read */
+  --warn-fill: #d99a1e; /* amber for bars, dots and gauges */
+  --warn-soft: #f9efd9;
+  --bad: #a63d2a; /* brick red */
+  --bad-soft: #f8e5e0;
+  --water: #2b7bb0; /* valves open, flow, tank */
+  --water-soft: #e3eff7;
+  --water-ink: #22669a; /* water-coloured text on light fills */
+
+  --nav: #ffffff; /* sidebar */
+  --nav-ink: #1f2a24;
+  --nav-muted: #56645b;
+  --nav-active: #e8f1ea;
+  --nav-active-ink: #245637;
+  --nav-line: #dee4e0;
+
+  --panel: #245637; /* the one deep-green area: login side panel */
+  --panel-ink: #eef5f0;
+  --panel-muted: #a6c5b0;
+  --panel-water: #8cc4e8;
+
+  --focus: #2e6b45;
   color-scheme: light;
 }
 
-@keyframes toast-pop-in {
-  from {
-    opacity: 0;
-    transform: translateY(-8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+[data-theme='dark'] {
+  --bg: #111714;
+  --surface: #18201b;
+  --surface-2: #202a24;
+  --line: #2b362f;
+  --line-strong: #3a473f;
+  --ink: #e3eae5;
+  --ink-2: #bac7bf;
+  --muted: #8c9b92;
+
+  --primary: #5aa877;
+  --primary-hover: #6dba89;
+  --primary-soft: #1d3226;
+  --on-primary: #0c140f;
+
+  --ok: #5aa877;
+  --ok-soft: #1d3226;
+  --warn: #d6a54c;
+  --warn-fill: #d6a54c;
+  --warn-soft: #322919;
+  --bad: #e07c66;
+  --bad-soft: #38221d;
+  --water: #5ea9dc;
+  --water-soft: #15283a;
+  --water-ink: #5ea9dc;
+
+  --nav: #151c18;
+  --nav-ink: #e3eae5;
+  --nav-muted: #9aa9a0;
+  --nav-active: #1d3226;
+  --nav-active-ink: #8fd0a6;
+  --nav-line: #26302a;
+
+  --panel: #16271d;
+  --panel-ink: #dce9e0;
+  --panel-muted: #6f957c;
+  --panel-water: #5ea9dc;
+
+  --focus: #6dba89;
+  color-scheme: dark;
 }
 
-.toast-pop-in {
-  animation: toast-pop-in 180ms ease-out;
+@theme {
+  --font-sans: 'Cairo Variable', 'Segoe UI', Tahoma, sans-serif;
+
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-soft: var(--primary-soft);
+  --color-on-primary: var(--on-primary);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-warn-fill: var(--warn-fill);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-water: var(--water);
+  --color-water-soft: var(--water-soft);
+  --color-water-ink: var(--water-ink);
+  --color-nav: var(--nav);
+  --color-nav-ink: var(--nav-ink);
+  --color-nav-muted: var(--nav-muted);
+  --color-nav-active: var(--nav-active);
+  --color-nav-active-ink: var(--nav-active-ink);
+  --color-nav-line: var(--nav-line);
+  --color-panel: var(--panel);
+  --color-panel-ink: var(--panel-ink);
+  --color-panel-muted: var(--panel-muted);
+
+  /* Radius: small and consistent. */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  /*
+   * Type scale (Cairo): 12 / 13 / 14 / 16 / 18 / 22 / 28.
+   * Cairo's tall Arabic glyphs need generous line heights.
+   */
+  --text-xs: 12px;
+  --text-xs--line-height: 18px;
+  --text-sm: 13px;
+  --text-sm--line-height: 20px;
+  --text-base: 14px;
+  --text-base--line-height: 22px;
+  --text-md: 16px;
+  --text-md--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 22px;
+  --text-xl--line-height: 32px;
+  --text-2xl: 28px;
+  --text-2xl--line-height: 38px;
+}
+
+html {
+  background: var(--bg);
 }
 
 body {
   margin: 0;
-  background: var(--color-canvas);
-  color: var(--color-ink);
+  background: var(--bg);
+  color: var(--ink);
   font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--text-base--line-height);
+  -webkit-font-smoothing: antialiased;
 }
 
-h1, h2, h3, h4 {
-  font-family: var(--font-display);
+/* Numbers line up in tables and readouts. */
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/*
+ * Printing (report pages → "Save as PDF"): always the light palette on white
+ * paper, A4 margins, no app chrome (hidden with print:hidden in the shell).
+ */
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm 12mm;
+  }
+  :root,
+  [data-theme='dark'] {
+  --bg: #f7f8f6;
+  --surface: #ffffff;
+  --surface-2: #f0f3f1;
+  --line: #dee4e0;
+  --line-strong: #c7d0ca;
+  --ink: #1f2a24;
+  --ink-2: #435049;
+  --muted: #5f6d64;
+
+  --primary: #2e6b45;
+  --primary-hover: #245637;
+  --primary-soft: #e8f1ea;
+  --on-primary: #ffffff;
+
+  --ok: #2e6b45;
+  --ok-soft: #e8f1ea;
+  --warn: #946210;
+  --warn-fill: #d99a1e;
+  --warn-soft: #f9efd9;
+  --bad: #a63d2a;
+  --bad-soft: #f8e5e0;
+  --water: #2b7bb0;
+  --water-soft: #e3eff7;
+  --water-ink: #22669a;
+
+  --nav: #ffffff;
+  --nav-ink: #1f2a24;
+  --nav-muted: #56645b;
+  --nav-active: #e8f1ea;
+  --nav-active-ink: #245637;
+  --nav-line: #dee4e0;
+
+  --panel: #245637;
+  --panel-ink: #eef5f0;
+  --panel-muted: #a6c5b0;
+  --panel-water: #8cc4e8;
+
+  --focus: #2e6b45;
+  color-scheme: light;
+    --bg: #ffffff;
+    color-scheme: light;
+  }
+  body {
+    font-size: 12px;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
 }
