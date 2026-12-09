@@ -107,3 +107,55 @@ def test_max_duration():
     c.request(Run(plot=3, source="schedule", liters=1000))
     run_until_idle(c)
     assert finished(ev)[-1]["reason"] == "max_duration"
+
+
+def test_schedule_waits_for_busy_plot_then_runs():
+    c, hw, ev = make()
+    assert c.request(Run(plot=1, source="manual", liters=0.2)) == (True, None)
+    # A schedule that fires while the plot is busy queues instead of being skipped ...
+    assert c.request(Run(plot=1, source="schedule", liters=0.2, schedule_id="s1", occurrence="s1@a")) == (True, None)
+    # ... and so does an overlapping schedule on the same plot.
+    assert c.request(Run(plot=1, source="schedule", liters=0.2, schedule_id="s2", occurrence="s2@a")) == (True, None)
+    run_until_idle(c)
+    done = finished(ev)
+    assert [(p["source"], p["schedule_id"], p["result"]) for p in done] == [
+        ("manual", None, "done"), ("schedule", "s1", "done"), ("schedule", "s2", "done")]
+    assert sum(hw.valves) == 0 and not hw.pump
+
+
+def test_manual_and_auto_still_refused_on_busy_plot():
+    c, hw, ev = make()
+    c.request(Run(plot=1, source="schedule", liters=0.2, schedule_id="s1", occurrence="s1@a"))
+    assert c.request(Run(plot=1, source="manual")) == (False, "already_queued")
+    assert c.request(Run(plot=1, source="auto", liters=0.2)) == (False, "already_queued")
+    assert c.request(Run(plot=2, source="manual", liters=0.2)) == (True, None)
+
+
+def test_same_schedule_occurrence_is_not_queued_twice():
+    c, hw, ev = make()
+    run = lambda: Run(plot=1, source="schedule", liters=0.2, schedule_id="s1", occurrence="s1@a")
+    assert c.request(run()) == (True, None)
+    c.tick()  # now active
+    assert c.request(run()) == (False, "already_queued")
+
+
+def test_stop_plot_keeps_waiting_schedule_runs():
+    c, hw, ev = make()
+    c.request(Run(plot=1, source="manual"))                      # until stop
+    c.request(Run(plot=1, source="schedule", liters=0.2, schedule_id="s1", occurrence="s1@a"))
+    c.tick(); c.tick()
+    c.stop(1)                                                     # user stops the manual run
+    run_until_idle(c)
+    res = [(p["source"], p["result"], p["reason"]) for p in finished(ev)]
+    assert res == [("manual", "stopped_early", "user_stop"), ("schedule", "done", None)]
+
+
+def test_stop_all_cancels_waiting_schedule_runs():
+    c, hw, ev = make()
+    c.request(Run(plot=1, source="manual"))
+    c.request(Run(plot=1, source="schedule", liters=0.2, schedule_id="s1", occurrence="s1@a"))
+    c.tick(); c.tick()
+    c.stop(None)
+    res = [(p["source"], p["result"], p["reason"]) for p in finished(ev)]
+    assert ("schedule", "skipped", "cancelled") in res and ("manual", "stopped_early", "user_stop") in res
+    assert c.active is None and not c.queue and not hw.pump and not any(hw.valves)

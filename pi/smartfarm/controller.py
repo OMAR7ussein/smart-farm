@@ -122,16 +122,26 @@ class Controller:
         if not self.plot_cfg[run.plot]["enabled"]:
             self._finish(run, "skipped", "plot_disabled")
             return False, "plot_disabled"
-        if self.busy_plot(run.plot):
+        if run.schedule_id is not None and self._has_occurrence(run):
+            return False, "already_queued"  # the same schedule occurrence is already waiting or running
+        # Manual / timed / auto runs are refused while the plot already has a run. Schedule runs wait
+        # their turn instead, so overlapping schedules (or one that fires during a manual run) run one after the other.
+        if run.source != "schedule" and self.busy_plot(run.plot):
             return False, "already_queued"
         self.queue.append(run)
         return True, None
+
+    def _has_occurrence(self, run: Run) -> bool:
+        runs = ([self.active] if self.active else []) + list(self.queue)
+        return any(r.schedule_id == run.schedule_id and r.occurrence == run.occurrence for r in runs)
 
     def busy_plot(self, plot: int) -> bool:
         return (self.active and self.active.plot == plot) or any(r.plot == plot for r in self.queue)
 
     def stop(self, plot: int | None = None, reason="user_stop"):
-        for r in [r for r in self.queue if plot is None or r.plot == plot]:
+        """stop(plot): ends the plot's active run and cancels its queued manual/auto runs; queued
+        schedule runs of that plot stay and start next. stop(None) (stop_all / shutdown) cancels everything."""
+        for r in [r for r in self.queue if plot is None or (r.plot == plot and r.source != "schedule")]:
             self.queue.remove(r)
             self._finish(r, "skipped", "cancelled")
         if self.active and (plot is None or self.active.plot == plot):

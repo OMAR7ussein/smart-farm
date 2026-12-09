@@ -49,6 +49,10 @@ Full step-by-step setup (new Pi → running service) in Arabic: [docs/دليل_�
 ## Design rules (don't break these)
 - Only `smartfarm/hardware/` differs between the real Pi and the simulator.
 - One plot irrigates at a time; valve opens before the pump, pump stops before the valve closes.
+- A schedule that comes due while its plot is busy waits in the queue (never skipped as busy); manual/timed/auto
+  starts on a busy plot are refused (`already_queued`).
+- Relays are OFF from power-on (`gpio=...=op,dh` in `/boot/firmware/config.txt`, see the Arabic guide, step 13-ب-2)
+  and stay driven OFF when the service stops: `close()` never releases the valve/pump pins.
 - Every run is limited by `max_run_s` and stops on no-flow or empty tank.
 - Schedules/automatic mode run from the last retained config even when the server is down or the subscription expired.
 - All physical measurements in cm.

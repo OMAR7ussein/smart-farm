@@ -165,7 +165,8 @@ class App:
                       schedule_id=s["id"], occurrence=key)
             ok, err = self.ctrl.request(run)
             if not ok and err == "already_queued":
-                self.ctrl._finish(run, "skipped", "plot_busy")
+                # Only the same occurrence already waiting/running gets here (a busy plot just queues it).
+                log.debug("schedule %s occurrence %s already queued", s["id"], key)
 
     def _report_missed(self):
         last = self.store.get("last_alive")

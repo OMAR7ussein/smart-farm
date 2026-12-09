@@ -4,7 +4,9 @@ Wiring notes:
 - ADS1115 #1 ADDR->GND = 0x48 (plots 1-4), ADS1115 #2 ADDR->VDD = 0x49 (plots 5-6). Power them and the soil
   sensors from 3.3 V so the outputs never exceed the ADC range.
 - HC-SR04 ECHO and the flow sensor signal are 5 V: put a voltage divider (e.g. 1 kΩ / 2 kΩ) before the Pi GPIO.
-- Relay boards are usually active-LOW (hardware.relay_active_low: true).
+- Relay boards are usually active-LOW (hardware.relay_active_low: true). For those, add
+  `gpio=5,17,22,23,24,25,27=op,dh` to /boot/firmware/config.txt so the relays stay OFF from power-on until
+  this service starts (use `dl` instead of `dh` for an active-HIGH board; change the list if the pins change).
 """
 from __future__ import annotations
 
@@ -87,6 +89,12 @@ class RealHardware(Hardware):
             return None
 
     def close(self) -> None:
+        # Drive every relay OFF and keep driving it: the valve/pump outputs are deliberately NOT closed.
+        # Releasing a pin can turn it into an input with a pull-down (LOW), which switches an active-LOW
+        # relay ON. When the process exits, Raspberry Pi OS kernels keep a released output at its last level
+        # (pinctrl_bcm2835 persist_gpio_outputs) — the bench test checks it with `pinctrl get`.
+        # /boot/firmware/config.txt covers the time from power-on until the service starts.
+        # See "اختبار بورد الريليهات" in docs/دليل_تشغيل_الراسبيري.md.
         self.all_off()
-        for dev in [*self._valves, self._pump, self._flow, self._sonar]:
+        for dev in (self._flow, self._sonar):
             dev.close()

@@ -31,7 +31,7 @@ event:
  "target_liters":1.5|null,"duration_s":120|null,"schedule_id":"s1"|null,"occurrence":"s1@2026-12-20T06:30"|null,
  "cmd_id":"..."|null,"meta":{...},"started_at":"...","ended_at":"...",
  "result":"done"|"stopped_early"|"failed"|"skipped",
- "reason":null|"user_stop"|"max_duration"|"no_flow"|"tank_empty"|"plot_disabled"|"plot_busy"|"cancelled"|"missed_device_off"|"device_shutdown",
+ "reason":null|"user_stop"|"max_duration"|"no_flow"|"tank_empty"|"plot_disabled"|"cancelled"|"missed_device_off"|"device_shutdown",
  "liters":1.48}
 ```
 `run_started` has the same fields without result/reason/liters/ended_at. Save every `run_finished` in irrigation history.
@@ -55,7 +55,10 @@ Commands (always include a unique `cmd_id`; the Pi answers on `ack`):
 {"cmd_id":"c6","type":"sync"}                                                  // re-send status + telemetry now
 ```
 `meta` is copied into the run events untouched (use it for the audit log). Ack errors: `bad_plot`, `plot_disabled`,
-`already_queued`, `bad_liters`, `bad_duration`, `unknown_type`.
+`already_queued` (that plot already has a run running or waiting), `bad_liters`, `bad_duration`, `unknown_type`.
+`stop` ends the plot's running run and cancels its waiting manual/timed runs; schedule runs already waiting for that
+plot stay in the queue and start next. `stop_all` ends and cancels everything, schedule runs included
+(those finish as `skipped` / `cancelled`).
 
 config:
 ```json
@@ -73,6 +76,9 @@ schedules:
 
 ## Behaviour the server can rely on
 - Only one plot irrigates at a time (one pump, one flow meter); other requests wait in a queue.
+- A `start` command (manual / timed) or an automatic run for a plot that already has a run running or waiting is
+  refused (`already_queued`). A schedule that comes due while its plot is busy — a manual run, or another
+  schedule overlapping it — waits in the queue and runs after it; it is never skipped for being busy.
 - Valve opens first, then the pump; pump stops first, then the valve closes.
 - A run stops at: target liters, duration, `max_run_s`, no flow for `no_flow_timeout_s` (failed), or tank below `min_tank_pct`.
 - Schedules and automatic mode keep running from the last retained config/schedules even if the server is down
