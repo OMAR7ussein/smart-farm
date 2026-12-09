@@ -10,6 +10,11 @@ WorkingDirectory=/home/pi/smartfarm/pi
 ExecStart=/home/pi/smartfarm/pi/.venv/bin/python main.py config.yaml
 Restart=always
 RestartSec=5
+# Safety net: after every stop — normal, crash or kill — drive all relay pins OFF again.
+# For the default active-LOW relay board and pins (config.example.yaml): HIGH = off.
+# Active-HIGH board (relay_active_low: false): change "dh" to "dl". Other pins: change the list
+# (keep it the same as the gpio= line in /boot/firmware/config.txt). "+" runs it as root.
+ExecStopPost=+/usr/bin/pinctrl set 5,17,22,23,24,25,27 op dh
 
 [Install]
 WantedBy=multi-user.target
