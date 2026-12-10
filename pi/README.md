@@ -24,20 +24,24 @@ pi/
 ```
 
 ## Run the simulator on the laptop (Windows)
-1. Install Python 3.11+ and Mosquitto for Windows (it runs as a service on port 1883).
+1. Install Python 3.11+ and Mosquitto for Windows. The project's development broker runs on port **1884** with
+   passwords and `deploy/acl` (started by `dev-start.ps1` in the project root); the Windows Mosquitto service on
+   1883 is a different broker and is not used.
 2. In this folder:
    ```
    python -m venv .venv
    .venv\Scripts\activate
    pip install -r requirements.txt
    copy config.example.yaml config.sim.yaml
-   python simulator.py config.sim.yaml --speed 5
    ```
-   For a local Mosquitto with no passwords add `allow_anonymous true` + `listener 1883` to its config.
-3. In a second terminal: `python tools/send_cmd.py watch config.sim.yaml` and in a third e.g.
-   `python tools/send_cmd.py start 2 --liters 0.5 config.sim.yaml`.
-   On a broker that uses `deploy/acl` add `--user server --password <server password>` (a device account may
-   only publish its own reports and read its own commands).
+   In `config.sim.yaml` set `mqtt.port: 1884`, and `device.id` / `device.secret` to `SEED_DEVICE_ID` /
+   `SEED_DEVICE_SECRET` from `server\.env` (the demo Pi the seed created).
+3. Start the broker (`dev-start.ps1` in the project root starts it with the server and website), then:
+   `python simulator.py config.sim.yaml --speed 5`.
+4. Without the website, from a second terminal: `python tools/send_cmd.py watch config.sim.yaml --user server
+   --password <MQTT_PASSWORD from server\.env>` and in a third e.g.
+   `python tools/send_cmd.py start 2 --liters 0.5 config.sim.yaml --user server --password <same>`
+   (the ACL lets only the server account send commands; a device account may only publish its own reports).
    `--fail-flow` makes every run fail (tests the alert path).
    Automatic mode: `python tools/send_cmd.py auto 2 35 55 config.sim.yaml` (start below 35 %, water up to 55 %),
    then `python tools/send_cmd.py auto_now 2 config.sim.yaml` to start a cycle at once. In the simulator the water
@@ -57,7 +61,10 @@ npm install
 npm run build
 cd ..
 ```
-Run (one command), then open http://localhost:8090:
+Whole dev setup in one command (project root; opens broker on 1884 → server → website → 3D simulator, each in its
+own window): `powershell -ExecutionPolicy Bypass -File .\dev-start.ps1`, stop with `.\dev-stop.ps1`.
+
+Only the simulator (the broker and the server already running), then open http://localhost:8090:
 ```
 python simulator-3d\run.py config.sim.yaml
 ```
