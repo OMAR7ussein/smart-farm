@@ -31,7 +31,7 @@ export function Alerts() {
     const d = await api(`/farms/${farm.id}/alerts?status=${status}&limit=${PAGE}`)
     if (d.alerts.length < PAGE) setMore({ busy: false, done: true })
     return d.alerts
-  }, [farm?.id, status])
+  }, [farm?.id, status], { live: { farmId: farm?.id, types: ['alert'] } })
 
   if (!farm) return <Empty>{t('farms.noFarm')}</Empty>
 

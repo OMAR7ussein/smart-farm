@@ -30,6 +30,7 @@ export function Plots() {
   const { data: plots, error, reload, setData } = useLoad(
     () => (farm ? api(`/farms/${farm.id}/plots`).then((d) => d.plots) : Promise.resolve([])),
     [farm?.id],
+    { live: { farmId: farm?.id, types: ['telemetry', 'run'] } },
   )
   const [selectedId, setSelectedId] = useState(null)
   const [editing, setEditing] = useState(null) // plot, or {} for a new one
@@ -169,6 +170,7 @@ function PlotDetail({ plot }) {
   const runs = useLoad(
     () => (canReport ? api(`/farms/${plot.farmId}/runs?plotId=${plot.id}&limit=10`).then((d) => d.runs) : Promise.resolve([])),
     [plot.id, canReport],
+    { live: { farmId: plot.farmId, types: ['run'] } },
   )
 
   if (!canReport) {

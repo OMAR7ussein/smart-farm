@@ -10,6 +10,7 @@ import { FarmProvider, useFarm } from './FarmProvider'
 import { NAV } from './nav'
 import { PreferenceControls } from './PreferenceControls'
 import { SubscriptionNotice } from './SubscriptionNotice'
+import { LiveUpdates } from './LiveUpdates'
 
 // Signed-in layout: a light sidebar on the reading-start side (right in
 // Arabic), the page on the light background. Below 1024 px the sidebar is a drawer.
@@ -42,6 +43,7 @@ export function AppShell() {
             <Outlet />
           </div>
         </main>
+        <LiveUpdates />
       </div>
     </FarmProvider>
   )

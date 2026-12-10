@@ -21,6 +21,7 @@ import { reportsRouter } from './routes/reports.js'
 import { auditRouter } from './routes/audit.js'
 import { subscriptionRouter } from './routes/subscription.js'
 import { billingRouter } from './routes/billing.js'
+import { eventsRouter } from './realtime/hub.js'
 import { createAuthLimiters } from './middleware/rateLimit.js'
 import { authenticate } from './middleware/auth.js'
 import { requireWritableSubscription } from './middleware/subscriptionGate.js'
@@ -69,6 +70,7 @@ export function createApp() {
   app.use('/api/controllers', controllersRouter)
   app.use('/api/audit', auditRouter)
   app.use('/api/billing', billingRouter)
+  app.use('/api/events', eventsRouter)
   app.use('/api', subscriptionRouter)
   app.use('/api', domainRouter())
 

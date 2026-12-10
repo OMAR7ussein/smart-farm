@@ -19,6 +19,10 @@ export function setAccessToken(token) {
   accessToken = token
 }
 
+export function getAccessToken() {
+  return accessToken
+}
+
 /** Called when the session can't be renewed (signed out elsewhere, expired). */
 export function onSessionEnd(fn) {
   onSessionEnded = fn

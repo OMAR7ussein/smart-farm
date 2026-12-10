@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api } from '../api/client'
+import { onLive } from '../api/realtime'
 import { useAuth } from '../auth/AuthProvider'
 import { useI18n } from '../i18n/I18nProvider'
 import { useFarm } from '../shell/FarmProvider'
@@ -13,9 +14,10 @@ import { MoistureMeter } from '../ui/MoistureMeter'
 import { SEVERITY_TONE, alertText } from '../ui/alerts'
 
 // Overview of one farm: controller state, every plot's moisture and valve,
-// the tank, water used this week and open alerts. Refreshes every 30 s
-// (live updates over MQTT come in step 5).
-const REFRESH_MS = 30_000
+// the tank, water used this week and open alerts. Updated live when the
+// server announces a change for this farm; a slow refresh covers the rest.
+const REFRESH_MS = 60_000
+const LIVE_TYPES = new Set(['telemetry', 'controller', 'run', 'alert', 'resync'])
 
 function useOverview(farmId, user) {
   const [data, setData] = useState(null)
@@ -41,8 +43,20 @@ function useOverview(farmId, user) {
     setData(null)
     load()
     const id = setInterval(load, REFRESH_MS)
-    return () => clearInterval(id)
-  }, [load])
+    let timer = null
+    const off = onLive(({ type, data: d }) => {
+      if (!LIVE_TYPES.has(type) || (d.farmId && d.farmId !== farmId) || timer) return
+      timer = setTimeout(() => {
+        timer = null
+        load()
+      }, 500)
+    })
+    return () => {
+      clearInterval(id)
+      clearTimeout(timer)
+      off()
+    }
+  }, [load, farmId])
 
   return { data, error, reload: load }
 }

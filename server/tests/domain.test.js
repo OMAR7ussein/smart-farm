@@ -377,6 +377,22 @@ describe('reports', () => {
     expect((await as.clientA.get(`/api/farms/${farmA.id}/reports/summary?days=10`)).status).toBe(400)
   })
 
+  it('a run just after local midnight counts on the new local day (DB session in UTC)', async () => {
+    // 23:33Z on Dec 9 is 01:33 on Dec 10 in Cairo.
+    await prisma.irrigationRun.deleteMany() // only this run, whatever the real time is
+    await prisma.irrigationRun.create({
+      data: { farmId: farmA.id, plotId: p1.id, piRunId: 'midnight', source: 'MANUAL', status: 'DONE', deliveredLiters: 3, startedAt: new Date('2026-12-09T23:33:26Z'), createdAt: new Date('2026-12-09T23:33:26Z') },
+    })
+    const { farmSummary } = await import('../src/services/reports.js')
+    const sum = await farmSummary(owner, farmA, 7, new Date('2026-12-10T08:00:00Z'))
+    expect(sum.daily.at(-1)).toMatchObject({ date: '2026-12-10', liters: 3 })
+    expect(sum.daily.at(-2)).toMatchObject({ date: '2026-12-09', liters: 0 })
+    // Instants written by Prisma and the database clock agree with the real time.
+    const [row] = await prisma.$queryRaw`SELECT extract(epoch FROM "startedAt")::float8 AS s, extract(epoch FROM now())::float8 AS now FROM "IrrigationRun" WHERE "piRunId" = 'midnight'`
+    expect(row.s).toBe(Date.parse('2026-12-09T23:33:26Z') / 1000)
+    expect(Math.abs(row.now * 1000 - Date.now())).toBeLessThan(60_000)
+  })
+
   it('a Member only gets plots with viewReports', async () => {
     const res = await as.memberA.get(`/api/farms/${farmA.id}/reports/summary?days=30`)
     expect(res.body.totalLiters).toBe(2) // plot 1 only

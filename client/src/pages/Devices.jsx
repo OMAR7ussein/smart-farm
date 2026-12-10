@@ -32,7 +32,7 @@ export function Devices() {
       api(`/farms/${picked.id}/plots`),
     ])
     return { farm: farm.farm, devices: devices.devices, plots: plots.plots }
-  }, [picked?.id])
+  }, [picked?.id], { live: { farmId: picked?.id, types: ['controller', 'telemetry'] } })
   const [editing, setEditing] = useState(null)
   const [removing, setRemoving] = useState(null)
 

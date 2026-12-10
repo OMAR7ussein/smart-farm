@@ -36,15 +36,15 @@ function render(language, key, vars, { link, blocks = [] } = {}) {
 
   const html = `<!doctype html>
 <html lang="${lang.toLowerCase()}" dir="${dir}">
-<body style="margin:0;padding:24px;background:#F6F7F3;font-family:Tahoma,Arial,sans-serif;color:#122017;">
-  <div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #E3E7E1;border-radius:16px;padding:28px;text-align:${dir === 'rtl' ? 'right' : 'left'};">
+<body style="margin:0;padding:24px;background:#F7F8F6;font-family:Tahoma,Arial,sans-serif;color:#1F2A24;">
+  <div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #E1E5E0;border-radius:8px;padding:28px;text-align:${dir === 'rtl' ? 'right' : 'left'};">
     <p style="font-size:16px;font-weight:bold;margin:0 0 12px;">${line(t.greeting)}</p>
     <p style="font-size:14px;line-height:1.7;margin:0 0 20px;">${line(t.body)}</p>
     ${blocks.map((b) => b.html).join('\n    ')}
-    ${link ? `<p style="margin:0 0 20px;"><a href="${escapeHtml(link)}" style="display:inline-block;background:#1E8E5A;color:#fff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:bold;font-size:14px;">${line(t.button)}</a></p>` : ''}
-    ${note ? `<p style="font-size:12px;color:#6B7A70;line-height:1.6;margin:0;">${line(note)}</p>` : ''}
+    ${link ? `<p style="margin:0 0 20px;"><a href="${escapeHtml(link)}" style="display:inline-block;background:#2E6B45;color:#fff;text-decoration:none;padding:12px 20px;border-radius:6px;font-weight:bold;font-size:14px;">${line(t.button)}</a></p>` : ''}
+    ${note ? `<p style="font-size:12px;color:#5F6D64;line-height:1.6;margin:0;">${line(note)}</p>` : ''}
   </div>
-  <p style="text-align:center;font-size:11px;color:#6B7A70;margin-top:16px;">${escapeHtml(emailTexts[lang].footer)}</p>
+  <p style="text-align:center;font-size:11px;color:#5F6D64;margin-top:16px;">${escapeHtml(emailTexts[lang].footer)}</p>
 </body>
 </html>`
 
@@ -118,15 +118,31 @@ export function sendWeeklyReportEmail(user, farms, from, to) {
       [t.runs, fill(t.runsDetail, runs)],
       [t.alerts, String(alerts)],
     ]
-    const cell = 'padding:6px 8px;border-bottom:1px solid #E3E7E1;font-size:13px;'
+    const cell = 'padding:6px 8px;border-bottom:1px solid #E1E5E0;font-size:13px;'
     return {
       html: `<p style="font-size:15px;font-weight:bold;margin:0 0 8px;">${escapeHtml(name)}</p>
     <table style="width:100%;border-collapse:collapse;margin:0 0 20px;">${rows
-      .map(([k, v]) => `<tr><td style="${cell}color:#6B7A70;">${escapeHtml(k)}</td><td style="${cell}font-weight:bold;">${escapeHtml(v)}</td></tr>`)
+      .map(([k, v]) => `<tr><td style="${cell}color:#5F6D64;">${escapeHtml(k)}</td><td style="${cell}font-weight:bold;">${escapeHtml(v)}</td></tr>`)
       .join('')}</table>`,
       text: [name, ...rows.map(([k, v]) => `- ${k}: ${v}`)].join('\n'),
     }
   })
   const vars = { name: user.name, from: formatDate(from, lang), to: formatDate(to, lang) }
   return sendMail({ to: user.email, ...render(lang, 'weeklyReport', vars, { link: `${config.APP_URL}/reports`, blocks }) })
+}
+
+/** "14:05" in the platform time zone. */
+function formatTime(date, language, tz = 'Africa/Cairo') {
+  return new Intl.DateTimeFormat(langOf(language) === 'AR' ? 'ar-EG' : 'en-GB', { timeStyle: 'short', timeZone: tz }).format(date)
+}
+
+/** An important alert (see services/alerts.js EMAIL_TYPES). `plotName` is null for farm-wide alerts. */
+export function sendAlertEmail(user, alert, farmName, plotName) {
+  const lang = langOf(user.language)
+  const t = emailTexts[lang].alert
+  const what = fill(t.types[alert.type], { plot: plotName ?? '' })
+  const reason = t.reasons[alert.params?.reason]
+  const vars = { name: user.name, farm: farmName, what, time: formatTime(alert.createdAt, lang) }
+  const blocks = reason ? [{ html: `<p style="font-size:14px;line-height:1.7;margin:0 0 20px;">${escapeHtml(reason)}</p>`, text: reason }] : []
+  return sendMail({ to: user.email, ...render(lang, 'alert', vars, { link: `${config.APP_URL}/alerts`, blocks }) })
 }

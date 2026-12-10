@@ -19,7 +19,8 @@ import { Schedules } from './Schedules'
 // (manual / automatic / timed), start with an amount or a duration, stop.
 // Stop all: staff and the Client. Below: scheduled irrigation and the
 // latest runs. While the subscription is read-only only stopping works.
-const REFRESH_MS = 10_000
+// Updated live (valves, runs, acks); a slow refresh covers the rest.
+const REFRESH_MS = 60_000
 
 export function Irrigation() {
   const { user } = useAuth()
@@ -32,7 +33,7 @@ export function Irrigation() {
       return { farm: farm.farm, plots: plots.plots.filter((p) => p.permissions.controlIrrigation) }
     },
     [picked?.id],
-    { refreshMs: REFRESH_MS },
+    { refreshMs: REFRESH_MS, live: { farmId: picked?.id, types: ['telemetry', 'controller', 'run', 'command'] } },
   )
   const [starting, setStarting] = useState(null)
   const [stopAll, setStopAll] = useState(false)
@@ -320,7 +321,10 @@ function StartDialog({ plot, farm, onClose, onStarted }) {
 function RecentRuns({ farmId, plots, refreshKey }) {
   const { t } = useI18n()
   const plotName = Object.fromEntries(plots.map((p) => [p.id, p.name]))
-  const { data, error, reload } = useLoad(() => api(`/farms/${farmId}/runs?limit=15`).then((d) => d.runs), [farmId, refreshKey], { refreshMs: 30_000 })
+  const { data, error, reload } = useLoad(() => api(`/farms/${farmId}/runs?limit=15`).then((d) => d.runs), [farmId, refreshKey], {
+    refreshMs: REFRESH_MS,
+    live: { farmId, types: ['run'] },
+  })
   return (
     <Section title={t('irrigation.recent')} flush>
       {error ? <LoadError error={error} onRetry={reload} /> : data ? <RunsTable runs={data} plotName={plotName} /> : <Loading />}

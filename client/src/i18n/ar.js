@@ -280,6 +280,19 @@ export const ar = {
     dismissedAt: 'اتقفل {time}',
     severity: { CRITICAL: 'مهم جداً', WARNING: 'تحذير', INFO: 'معلومة' },
   },
+  live: {
+    close: 'اقفل',
+    commandFailed: {
+      already_queued: 'الحوض ده عليه ري شغال أو مستني دوره.',
+      plot_disabled: 'الحوض ده متوقف من وحدة التحكم.',
+      bad_plot: 'وحدة التحكم مش لاقية الحوض ده.',
+      bad_liters: 'كمية المية دي مش مقبولة.',
+      bad_duration: 'المدة دي أطول من المسموح.',
+      unknown_type: 'وحدة التحكم ما فهمتش الأمر.',
+      no_ack: 'وحدة التحكم ما ردتش على الأمر.',
+      default: 'وحدة التحكم رفضت الأمر.',
+    },
+  },
   alerts: {
     TANK_LOW: 'الخزان قرّب يخلص',
     SENSOR_FAULT: 'في حساس مش بيرد',

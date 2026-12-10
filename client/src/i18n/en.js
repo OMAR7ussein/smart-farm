@@ -275,6 +275,19 @@ export const en = {
     dismissedAt: 'dismissed {time}',
     severity: { CRITICAL: 'Critical', WARNING: 'Warning', INFO: 'Info' },
   },
+  live: {
+    close: 'Close',
+    commandFailed: {
+      already_queued: 'This plot is already irrigating or waiting its turn.',
+      plot_disabled: 'This plot is turned off on the controller.',
+      bad_plot: "The controller doesn't have this plot.",
+      bad_liters: "That amount of water isn't accepted.",
+      bad_duration: 'That duration is longer than allowed.',
+      unknown_type: "The controller didn't understand the command.",
+      no_ack: "The controller didn't answer the command.",
+      default: 'The controller refused the command.',
+    },
+  },
   alerts: {
     TANK_LOW: 'Tank level is low',
     SENSOR_FAULT: 'A sensor is not responding',

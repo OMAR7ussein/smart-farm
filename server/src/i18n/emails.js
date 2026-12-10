@@ -57,6 +57,22 @@ export const emailTexts = {
       runsDetail: '{total} ({done} done, {stopped} stopped early, {failed} failed, {skipped} skipped)',
       alerts: 'Alerts',
     },
+    alert: {
+      subject: '{farm}: {what}',
+      greeting: 'Hello {name},',
+      body: '{what} on {farm} at {time}.',
+      button: 'Open alerts',
+      note: 'You get these emails because email alerts are on in your settings. You can turn them off there.',
+      types: {
+        TANK_LOW: 'The water tank is running low',
+        IRRIGATION_FAILED: 'Irrigation of {plot} failed',
+        CONTROLLER_OFFLINE: 'The farm controller went offline',
+      },
+      reasons: {
+        no_flow: 'No water flowed.',
+        tank_empty: 'The tank was empty.',
+      },
+    },
   },
   // Arabic emails use Egyptian colloquial, like the website itself.
   AR: {
@@ -114,6 +130,22 @@ export const emailTexts = {
       runs: 'مرات الري',
       runsDetail: '{total} ({done} خلصت، {stopped} وقفت بدري، {failed} ما اشتغلتش، {skipped} اتلغت)',
       alerts: 'التنبيهات',
+    },
+    alert: {
+      subject: '{farm}: {what}',
+      greeting: 'أهلاً {name}،',
+      body: '{what} في مزرعة {farm}، الساعة {time}.',
+      button: 'افتح التنبيهات',
+      note: 'الرسايل دي بتوصلك عشان تنبيهات الإيميل متفعّلة في إعداداتك، وتقدر تقفلها من هناك.',
+      types: {
+        TANK_LOW: 'الخزان قرّب يخلص',
+        IRRIGATION_FAILED: 'الري ما اشتغلش في {plot}',
+        CONTROLLER_OFFLINE: 'وحدة التحكم فصلت',
+      },
+      reasons: {
+        no_flow: 'المية ما نزلتش.',
+        tank_empty: 'الخزان كان فاضي.',
+      },
     },
   },
 }

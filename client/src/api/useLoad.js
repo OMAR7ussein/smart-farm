@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiBlob } from './client'
+import { onLive } from './realtime'
+
+const LIVE_THROTTLE_MS = 1000
 
 /**
  * Loads data for a page. `load` is an async function; it runs again when
  * `deps` change and on reload(). Old responses never overwrite newer ones.
  * Optional `refreshMs` re-loads in the background (no loading flash).
+ * Optional `live: { farmId, types: ['telemetry', 'run', …] }` re-loads when
+ * the server announces a matching change for that farm (at most once a second).
  */
-export function useLoad(load, deps, { refreshMs } = {}) {
+export function useLoad(load, deps, { refreshMs, live } = {}) {
   const [state, setState] = useState({ data: null, error: null, loading: true })
   const seq = useRef(0)
 
@@ -34,6 +39,29 @@ export function useLoad(load, deps, { refreshMs } = {}) {
     const id = setInterval(() => reload(), refreshMs)
     return () => clearInterval(id)
   }, [reload, refreshMs])
+
+  const liveFarm = live?.farmId
+  const liveTypes = live?.types?.join(',')
+  useEffect(() => {
+    if (!liveTypes) return undefined
+    const types = new Set([...liveTypes.split(','), 'resync'])
+    let last = 0
+    let timer = null
+    const off = onLive(({ type, data }) => {
+      if (!types.has(type) || (liveFarm && data.farmId && data.farmId !== liveFarm)) return
+      if (timer) return
+      const wait = Math.max(0, last + LIVE_THROTTLE_MS - Date.now())
+      timer = setTimeout(() => {
+        timer = null
+        last = Date.now()
+        reload()
+      }, wait)
+    })
+    return () => {
+      off()
+      clearTimeout(timer)
+    }
+  }, [reload, liveFarm, liveTypes])
 
   const setData = useCallback((fn) => setState((s) => ({ ...s, data: typeof fn === 'function' ? fn(s.data) : fn })), [])
   return { ...state, reload, setData }

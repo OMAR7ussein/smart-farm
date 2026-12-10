@@ -39,6 +39,19 @@ const schema = z.object({
   // ── Uploaded files (payment screenshots) ──
   // Private folder, never served as static files. Relative paths are from the server folder.
   UPLOADS_DIR: z.string().default('uploads'),
+
+  // ── MQTT (the Raspberry Pi link, pi/docs/MQTT.md) ──
+  // Empty MQTT_URL = no device link (the website works, commands are refused).
+  // mqtt://host:1883, or mqtts://host:8883 with TLS (MQTT_CA_FILE for a private CA).
+  MQTT_URL: z
+    .string()
+    .regex(/^(mqtts?:\/\/.+)?$/, 'must look like mqtt://host:1883 or mqtts://host:8883')
+    .default(''),
+  MQTT_USER: z.string().default('server'),
+  MQTT_PASSWORD: z.string().default(''),
+  MQTT_CA_FILE: z.string().default(''),
+  // Fixed id + persistent session: the broker keeps the Pi's events for the server while it restarts.
+  MQTT_CLIENT_ID: z.string().min(1).max(64).default('smartfarm-server'),
 })
 
 const parsed = schema.safeParse(process.env)
