@@ -10,6 +10,7 @@ coverage/
 .env
 .env.*
 !.env.example
+!.env.production.example
 
 # Logs
 logs/
@@ -33,6 +34,8 @@ backups/
 *.crt
 mosquitto/passwords
 mosquitto/data/
+deploy/mosquitto/passwd
+deploy/rclone/
 
 # Editors / OS
 .vscode/*

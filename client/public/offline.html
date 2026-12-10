@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- Shown by the service worker when a page is opened without a connection.
+     Static (no JavaScript, no i18n bundle), so both languages are on it. -->
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#2E6B45" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>مفيش اتصال — سمارت فارم</title>
+    <style>
+      :root { color-scheme: light dark; --bg: #f7f8f6; --surface: #fff; --ink: #1f2a24; --muted: #5f6d64; --line: #e1e5e0; --primary: #2e6b45; }
+      @media (prefers-color-scheme: dark) { :root { --bg: #111613; --surface: #181f1b; --ink: #e6ebe7; --muted: #9aa69e; --line: #2a332e; --primary: #3f8a5c; } }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg); color: var(--ink); font-family: Tahoma, Arial, sans-serif; }
+      main { width: 100%; max-width: 420px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 28px; }
+      h1 { font-size: 20px; margin: 16px 0 8px; }
+      p { font-size: 14px; line-height: 1.7; margin: 0 0 8px; color: var(--muted); }
+      hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
+      .en { direction: ltr; text-align: left; }
+      a { display: inline-block; margin-top: 12px; background: var(--primary); color: #fff; text-decoration: none; padding: 10px 18px; border-radius: 6px; font-weight: bold; font-size: 14px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <svg width="40" height="40" viewBox="0 0 28 28" aria-hidden="true"><rect x="1" y="1" width="26" height="26" rx="5" fill="#2E6B45"/><path d="M6 9h16M6 14h16M6 19h16" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".55"/><path d="M6 14h9" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>
+      <h1>مفيش اتصال بالإنترنت</h1>
+      <p>سمارت فارم محتاج إنترنت عشان يعرض بيانات المزرعة. اتأكد من الاتصال وجرّب تاني.</p>
+      <p>الري في المزرعة شغال عادي، مش محتاج الموقع.</p>
+      <a href="/">جرّب تاني</a>
+      <hr />
+      <div class="en" lang="en">
+        <h1>No internet connection</h1>
+        <p>Smart Farm needs the internet to show your farm's data. Check your connection and try again.</p>
+        <p>Irrigation on the farm keeps running; it doesn't need the website.</p>
+        <a href="/">Try again</a>
+      </div>
+    </main>
+  </body>
+</html>

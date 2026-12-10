@@ -1,22 +1,137 @@
-# Production only (step 8). Local development uses a native PostgreSQL install.
-# For now this file only defines PostgreSQL; server, client, Mosquitto and Caddy come later.
+# Smart Farm in production (one server, see DEPLOY.md). Local development does
+# not use Docker. All settings come from .env.production (copy it from
+# .env.production.example); nothing secret is written in this file.
+#
+#   docker compose up -d --build        start / update everything
+#   docker compose logs -f server       follow a service's log
+#
+# Services: db (PostgreSQL), migrate (applies migrations, then exits), server
+# (API), web (Caddy: HTTPS + web app + /api), mqtt (Mosquitto for the Pis,
+# TLS on 8883), backup (daily backup + encrypted Google Drive copy).
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-server-image: &server-image
+  context: ./server
+  target: runtime
+
 services:
   db:
     image: postgres:17-alpine
     restart: unless-stopped
+    env_file: .env.production
     environment:
       POSTGRES_USER: smartfarm
       POSTGRES_DB: smartfarm
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-    ports:
-      - "127.0.0.1:5432:5432"
+      TZ: UTC
     volumes:
       - db-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U smartfarm -d smartfarm"]
       interval: 5s
       timeout: 3s
-      retries: 10
+      retries: 20
+    logging: *logging
+
+  migrate:
+    build:
+      context: ./server
+      target: migrate
+    image: smartfarm-migrate
+    env_file: .env.production
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
+
+  server:
+    build: *server-image
+    image: smartfarm-server
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      UPLOADS_DIR: /app/uploads
+      MQTT_URL: mqtt://mqtt:1883
+    volumes:
+      - uploads:/app/uploads
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mqtt:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4000/api/health > /dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    logging: *logging
+
+  web:
+    build: ./client
+    image: smartfarm-web
+    restart: unless-stopped
+    env_file: .env.production
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - server
+    logging: *logging
+
+  mqtt:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    env_file: .env.production
+    entrypoint: ["sh", "/entrypoint.sh"]
+    ports:
+      - "8883:8883"
+    volumes:
+      - ./deploy/mosquitto/entrypoint.sh:/entrypoint.sh:ro
+      - ./deploy/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./pi/deploy/acl:/mosquitto/config/acl:ro
+      # Created on the server with mosquitto_passwd (DEPLOY.md); never committed.
+      - ./deploy/mosquitto/passwd:/mosquitto/config/passwd:ro
+      - caddy-data:/caddy-data:ro
+      - mqtt-data:/mosquitto/data
+    logging: *logging
+
+  backup:
+    build: *server-image
+    image: smartfarm-server
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      NODE_ENV: production
+      UPLOADS_DIR: /app/uploads
+      BACKUP_DIR: /app/backups
+      RCLONE_CONFIG: /app/rclone/rclone.conf
+    command: ["node", "scripts/backup.mjs", "--daily"]
+    volumes:
+      - uploads:/app/uploads
+      - ./backups:/app/backups
+      # Made once with `rclone config` (DEPLOY.md); never committed. Writable: rclone saves the renewed Google token.
+      - ./deploy/rclone:/app/rclone
+    depends_on:
+      db:
+        condition: service_healthy
+    logging: *logging
 
 volumes:
   db-data:
+  uploads:
+  caddy-data:
+  caddy-config:
+  mqtt-data:

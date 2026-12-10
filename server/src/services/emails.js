@@ -146,3 +146,10 @@ export function sendAlertEmail(user, alert, farmName, plotName) {
   const blocks = reason ? [{ html: `<p style="font-size:14px;line-height:1.7;margin:0 0 20px;">${escapeHtml(reason)}</p>`, text: reason }] : []
   return sendMail({ to: user.email, ...render(lang, 'alert', vars, { link: `${config.APP_URL}/alerts`, blocks }) })
 }
+
+/** To the Owner when the daily backup (or its Google Drive copy) fails. */
+export function sendBackupFailedEmail(owner, step, error, date) {
+  const lang = langOf(owner.language)
+  const vars = { name: owner.name, date: formatDate(date, lang), step: emailTexts[lang].backupFailed.steps[step] ?? step, error: String(error).slice(0, 500) }
+  return sendMail({ to: owner.email, ...render(lang, 'backupFailed', vars) })
+}

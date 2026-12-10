@@ -40,10 +40,15 @@ export function startMqttBridge() {
     // Refused at once when not connected: the website tells the user the
     // controller can't be reached instead of queueing a start for later.
     async publish(topic, payload, { qos = 1, retain = false } = {}) {
-      if (!client.connected) return false
+      if (!client.connected) {
+        logger.warn({ topic }, 'MQTT publish refused: not connected to the broker')
+        return false
+      }
       const sent = client.publishAsync(topic, JSON.stringify(payload), { qos, retain }).then(() => true)
       const timeout = new Promise((resolve) => setTimeout(() => resolve(false), PUBLISH_TIMEOUT_MS).unref())
-      return Promise.race([sent, timeout])
+      const ok = await Promise.race([sent, timeout])
+      if (!ok) logger.warn({ topic }, 'MQTT publish not acknowledged by the broker in time')
+      return ok
     },
   })
 

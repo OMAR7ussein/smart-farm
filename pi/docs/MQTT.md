@@ -6,6 +6,20 @@ MQTT username = `device_id`, password = the device secret. The server connects w
 The broker ACL (`deploy/acl`) enforces the directions below: a device may only publish its own `status`, `heartbeat`,
 `telemetry`, `event`, `alert`, `ack` and read its own `cmd`, `config`, `schedules`; the server the other way round.
 
+**Connection.** On the maquette (broker on the Pi or the laptop): port 1883, no TLS. In production the Pis
+connect to the cloud broker over **TLS only** on port **8883** (DEPLOY.md); the certificate is a public
+Let's Encrypt one, so the Pi needs no CA file. In the Pi's `config.yaml`:
+
+```yaml
+mqtt:
+  host: farm.example.com   # the server's domain (APP_DOMAIN)
+  port: 8883
+  tls: true
+  ca_file: null            # null = the system's trusted CAs; a path only for a private CA
+```
+
+A plain (non-TLS) connection, a wrong certificate or a wrong password is refused by the broker.
+
 ## Pi → server
 
 | Topic | QoS / retain | Payload |

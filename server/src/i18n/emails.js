@@ -75,6 +75,13 @@ export const emailTexts = {
         sensor_fault: 'The moisture sensor of this plot stopped responding during automatic irrigation.',
       },
     },
+    backupFailed: {
+      subject: 'Smart Farm backup failed',
+      greeting: 'Hello {name},',
+      body: 'The backup of {date} failed while {step}. Error: {error}',
+      note: 'The website and irrigation are not affected. Check the server log (docker compose logs backup) and run a backup by hand once it is fixed.',
+      steps: { database: 'copying the database', uploads: 'copying the uploaded files', upload: 'uploading the encrypted copy to Google Drive', cleanup: 'deleting old copies from Google Drive' },
+    },
   },
   // Arabic emails use Egyptian colloquial, like the website itself.
   AR: {
@@ -150,6 +157,13 @@ export const emailTexts = {
         moisture_not_rising: 'الرطوبة ما زادتش بعد كذا دفعة مية. اتأكد من حساس الرطوبة والخرطوم بتوع القطعة دي.',
         sensor_fault: 'حساس الرطوبة بتاع القطعة دي وقف وهو بيروي أوتوماتيك.',
       },
+    },
+    backupFailed: {
+      subject: 'النسخة الاحتياطية لسمارت فارم فشلت',
+      greeting: 'أهلاً {name}،',
+      body: 'النسخة الاحتياطية بتاعة {date} فشلت وهي بت{step}. الخطأ: {error}',
+      note: 'الموقع والري شغالين عادي. بُص على لوج السيرفر (docker compose logs backup) واعمل نسخة بإيدك بعد ما المشكلة تتحل.',
+      steps: { database: 'نسخ قاعدة البيانات', uploads: 'نسخ الملفات المرفوعة', upload: 'رفع النسخة المتشفرة على Google Drive', cleanup: 'مسح النسخ القديمة من Google Drive' },
     },
   },
 }

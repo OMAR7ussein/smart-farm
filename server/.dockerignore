@@ -1,0 +1,9 @@
+node_modules
+src/generated
+uploads
+backups
+tests
+coverage
+.env
+.env.*
+*.log
