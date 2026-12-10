@@ -12,7 +12,7 @@ will talk to the maquette.
    It opens 4 windows in order and waits for each one: MQTT broker (port 1884, passwords + ACL),
    server (4000), website (5173), 3D simulator (8090). Keep the windows open.
 2. Open the website at http://localhost:5173 and the 3D page at http://localhost:8090.
-3. On the 3D page: "Fill the tank", time speed 1×, all faults off. On a weak laptop tick "Low quality".
+3. On the 3D page: "Fill the tank", time speed 1×, all faults off. Quality (top bar): "Auto" picks Medium on Intel graphics and drops a level by itself if the page stays under 20 frames/s; pick "Low" by hand on a very weak laptop.
 4. On the website, check the farm shows the device online, and dismiss the old alerts: the website keeps one
    open alert per kind (tank low, sensor fault), so an old open one hides the new one in scene 5.
 5. Create the schedule for scene 3 now, a couple of minutes ahead of the clock (for example 3 minutes, plot 6,

@@ -79,7 +79,7 @@ python simulator-3d\run.py config.sim.yaml
 - Faults: moisture sensor dead (per plot), no water, flow sensor broken, pump failure, tank sensor dead, network
   down (the MQTT link drops without a goodbye, so the broker publishes the offline message; readings wait in the
   local buffer and are sent on reconnect).
-- Slow laptop: tick "Low quality" (simple plants, no shadows, fewer water drops). The page draws at most 30 frames/s.
+- Quality (top bar): Auto (default), High, Medium, Low. Auto picks Medium on Intel graphics and drops a level by itself (with a short notice) if the page stays under 20 frames/s. Low: plain colours, simple plants and hoses, no shadows. The page draws at most 30 frames/s.
 - Page development: `npm run dev` (port 5174, talks to a running `run.py` on 8090).
 
 Demo script for the discussion: [simulator-3d/DEMO.md](simulator-3d/DEMO.md).

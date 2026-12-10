@@ -15,7 +15,7 @@
         </div>
         <div id="status" class="chip" role="status"></div>
         <div class="bar-end">
-          <label class="switch"><input type="checkbox" id="low" /><span data-t="lowQuality"></span></label>
+          <select id="quality" class="select"></select>
           <button id="theme" class="btn quiet" type="button"></button>
           <button id="lang" class="btn quiet" type="button"></button>
         </div>
@@ -26,6 +26,7 @@
           <div id="info" class="info" hidden></div>
           <p class="hint" data-t="hint"></p>
           <div id="overlay" class="overlay"></div>
+          <div id="notice" class="notice" role="status" hidden></div>
         </section>
         <aside class="side">
           <section class="card" id="live"></section>

@@ -2,7 +2,8 @@
 export const texts = {
   ar: {
     title: 'محاكي الماكيت 3D',
-    lowQuality: 'جودة قليلة',
+    quality: 'الجودة',
+    q: { auto: 'تلقائي', autoIs: 'تلقائي ({q})', high: 'عالية', medium: 'متوسطة', low: 'قليلة', dropped: 'الرسم كان تقيل على الجهاز، فنزّلنا الجودة لـ "{q}". تقدر تغيّرها من فوق.' },
     themeDark: 'غامق',
     themeLight: 'فاتح',
     otherLang: 'English',
@@ -86,7 +87,8 @@ export const texts = {
   },
   en: {
     title: '3D maquette simulator',
-    lowQuality: 'Low quality',
+    quality: 'Quality',
+    q: { auto: 'Auto', autoIs: 'Auto ({q})', high: 'High', medium: 'Medium', low: 'Low', dropped: 'Rendering was too slow on this device, so the quality dropped to "{q}". You can change it at the top.' },
     themeDark: 'Dark',
     themeLight: 'Light',
     otherLang: 'العربية',

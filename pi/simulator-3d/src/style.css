@@ -149,3 +149,8 @@ button, input, select { font: inherit; color: inherit; }
   .body { grid-template-columns: minmax(0, 1fr) 290px; }
   .bar .switch span { display: none; }
 }
+
+/* quality selector + the "quality dropped" notice */
+.select { font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); min-height: 32px; cursor: pointer; }
+.notice { position: absolute; inset-inline: 12px; bottom: 44px; margin-inline: auto; max-width: 420px; z-index: 4; background: var(--surface); border: 1px solid var(--line); border-inline-start: 4px solid var(--primary); border-radius: 8px; padding: 10px 14px; font-size: 13px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.15); }
+.notice[hidden] { display: none; }

@@ -6,3 +6,5 @@
 *.ico binary
 *.woff2 binary
 *.woff binary
+*.webp binary
+*.hdr binary
