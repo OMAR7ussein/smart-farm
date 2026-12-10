@@ -1,11 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { FarmContext } from './farm'
 import { api } from '../api/client'
-import { useAuth } from '../auth/AuthProvider'
+import { useAuth } from '../auth/auth'
 
 // Which farm the app is showing, and whether the website is read-only for
 // this user (expired subscription). A Client or Member has exactly one farm;
 // the Owner and Admins pick one (remembered on this device).
-const FarmContext = createContext(null)
 const KEY = 'sf.farm'
 
 export function FarmProvider({ children }) {
@@ -51,8 +51,4 @@ export function FarmProvider({ children }) {
     }
   }, [farms, selectedId, reloadFarms, subscription, reloadSubscription])
   return <FarmContext.Provider value={value}>{children}</FarmContext.Provider>
-}
-
-export function useFarm() {
-  return useContext(FarmContext)
 }

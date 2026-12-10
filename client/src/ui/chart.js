@@ -1,5 +1,5 @@
-import { useI18n } from '../i18n/I18nProvider'
-import { useThemeColors } from '../theme/ThemeProvider'
+import { useI18n } from '../i18n/i18n'
+import { useThemeColors } from '../theme/theme'
 
 const NAMES = ['water', 'primary', 'warn-fill', 'bad', 'muted', 'line', 'line-strong', 'surface', 'ink', 'ink-2']
 

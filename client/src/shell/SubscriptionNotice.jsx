@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
-import { useAuth } from '../auth/AuthProvider'
-import { useI18n } from '../i18n/I18nProvider'
-import { useFarm } from './FarmProvider'
+import { useAuth } from '../auth/auth'
+import { useI18n } from '../i18n/i18n'
+import { useFarm } from './farm'
 
 // One line above every page while the subscription needs attention:
 // ending soon, in the grace days, or ended (read-only).

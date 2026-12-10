@@ -1,8 +1,8 @@
 import clsx from 'clsx'
 import { Monitor, Moon, Sun } from 'lucide-react'
-import { useAuth } from '../auth/AuthProvider'
-import { useI18n } from '../i18n/I18nProvider'
-import { useTheme } from '../theme/ThemeProvider'
+import { useAuth } from '../auth/auth'
+import { useI18n } from '../i18n/i18n'
+import { useTheme } from '../theme/theme'
 
 const THEMES = [
   ['LIGHT', Sun],

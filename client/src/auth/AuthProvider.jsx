@@ -1,11 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { AuthContext } from './auth'
 import { api, onSessionEnd, refreshSession, setAccessToken } from '../api/client'
-import { useI18n } from '../i18n/I18nProvider'
-import { useTheme } from '../theme/ThemeProvider'
+import { useI18n } from '../i18n/i18n'
+import { useTheme } from '../theme/theme'
 
 // The signed-in user (from the server), sign-in / sign-out, and the user's
 // language and theme, which follow the account across devices.
-const AuthContext = createContext(null)
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(undefined) // undefined = still checking the session
@@ -73,8 +73,4 @@ export function AuthProvider({ children }) {
     [user, adopt, setLanguage, setPreference],
   )
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
-}
-
-export function useAuth() {
-  return useContext(AuthContext)
 }
