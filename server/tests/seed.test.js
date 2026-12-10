@@ -12,7 +12,7 @@ const serverDir = path.resolve(import.meta.dirname, '..')
 function seed(extra) {
   return exec(process.execPath, ['prisma/seed.js'], {
     cwd: serverDir,
-    env: { ...process.env, SEED_OWNER_EMAIL: 'owner@seed.test', SEED_OWNER_NAME: 'Owner', SEED_OWNER_PASSWORD: 'owner-password-123', SEED_DEMO_PASSWORD: 'demo-password-123', ...extra },
+    env: { ...process.env, SEED_OWNER_EMAIL: 'owner@seed.test', SEED_OWNER_NAME: 'Owner', SEED_OWNER_PASSWORD: 'owner-password-123', SEED_DEMO_PASSWORD: 'demo-password-123', SEED_DEVICE_ID: 'dev-001', SEED_DEVICE_SECRET: 'device-secret-123', ...extra },
   })
 }
 

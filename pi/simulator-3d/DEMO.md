@@ -5,8 +5,13 @@ About 10 minutes. Two windows side by side: the website (logged in as the demo c
 will talk to the maquette.
 
 ## Before the discussion
-1. Start the broker, the server and the website as usual (`npm run dev` in `server/` and `client/`).
-2. `python simulator-3d\run.py config.sim.yaml` in `pi/`, then open http://localhost:8090.
+1. In PowerShell, in the project root (`F:\Collage\Graduation Project\Code`):
+   ```
+   powershell -ExecutionPolicy Bypass -File .\dev-start.ps1
+   ```
+   It opens 4 windows in order and waits for each one: MQTT broker (port 1884, passwords + ACL),
+   server (4000), website (5173), 3D simulator (8090). Keep the windows open.
+2. Open the website at http://localhost:5173 and the 3D page at http://localhost:8090.
 3. On the 3D page: "Fill the tank", time speed 1×, all faults off. On a weak laptop tick "Low quality".
 4. On the website, check the farm shows the device online, and dismiss the old alerts: the website keeps one
    open alert per kind (tank low, sensor fault), so an old open one hides the new one in scene 5.
@@ -53,4 +58,16 @@ Turn each fault on from "Test controls", show the website alert, then turn it of
 - Turn "Network" on: the device is online again and the readings from the outage reach the website charts.
 
 ## After the demo
-Turn every fault off, "Fill the tank", time speed 1×.
+Turn every fault off, "Fill the tank", time speed 1×. Then stop everything (project root):
+```
+powershell -ExecutionPolicy Bypass -File .\dev-stop.ps1
+```
+
+## If the website shows the device offline
+- Run `dev-start.ps1` again: it starts only what is not running and never starts a second copy.
+- The broker for this project runs on port 1884 (the Windows Mosquitto service on 1883 is a different broker).
+  `server\.env` must have `MQTT_URL=mqtt://localhost:1884` and `pi\config.sim.yaml` `mqtt.port: 1884`;
+  `dev-start.ps1` checks both and says what to change.
+- The broker passwords are made from `server\.env` (`MQTT_USER` / `MQTT_PASSWORD`) and `pi\config.sim.yaml`
+  (`device.id` / `device.secret`) each time `dev-start.ps1` starts it, so after changing one of those, run
+  `dev-stop.ps1` then `dev-start.ps1`.
