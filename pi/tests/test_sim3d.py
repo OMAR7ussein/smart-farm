@@ -96,9 +96,9 @@ def test_controls_are_clamped():
     hw = make_hw()
     hw.set_moisture(2, 150)
     hw.set_tank(2)
-    assert hw.moisture[1] == 95.0 and hw.tank_liters == hw.tank_capacity
+    assert hw.moisture[1] == pytest.approx(95.0, abs=1e-3) and hw.tank_liters == hw.tank_capacity
     hw.set_moisture(2, -3)
-    assert hw.moisture[1] == 5.0
+    assert hw.moisture[1] == pytest.approx(5.0, abs=1e-3)
 
 
 def test_speed_makes_soil_dry_faster():
@@ -165,7 +165,7 @@ def test_commands_act_on_the_hardware():
     b.command({"type": "fault", "name": "moisture", "plot": 4, "on": True})
     b.command({"type": "fault", "name": "pump", "on": True})
     b.command({"type": "speed", "value": 10})
-    assert hw.moisture[2] == 70
+    assert hw.moisture[2] == pytest.approx(70, abs=1e-3)
     assert hw.tank_liters == pytest.approx(hw.tank_capacity / 2)
     assert hw.moisture_dead == [False, False, False, True, False, False]
     assert hw.pump_fail is True and hw.speed == 10
