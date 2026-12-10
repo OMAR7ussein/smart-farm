@@ -28,12 +28,15 @@ function t(language) {
   return reportTexts[language] ?? reportTexts.AR
 }
 
-/** The irrigation history as table rows in the user's language and the farm's local time. */
+/**
+ * The irrigation history as table rows in the user's language and the farm's
+ * local time. An automatic cycle is one row (its pulses are not listed).
+ */
 export function runRows(runs, plots, tz, language) {
   const L = t(language)
   const plotName = Object.fromEntries(plots.map((p) => [p.id, `${p.channel} — ${p.name}`]))
   const when = (d) => (d ? `${localDate(d, tz)} ${localTime(d, tz)}` : '')
-  const header = ['startedAt', 'endedAt', 'plot', 'source', 'status', 'reason', 'targetLiters', 'deliveredLiters', 'durationS'].map(
+  const header = ['startedAt', 'endedAt', 'plot', 'source', 'status', 'reason', 'targetLiters', 'deliveredLiters', 'durationS', 'pulses', 'moisture'].map(
     (k) => L.columns[k],
   )
   const rows = runs.map((r) => [
@@ -46,6 +49,8 @@ export function runRows(runs, plots, tz, language) {
     r.targetLiters,
     r.deliveredLiters,
     r.durationS,
+    r.kind === 'cycle' ? r.pulses : null,
+    r.kind === 'cycle' ? `${r.moistureStart ?? '—'} → ${r.moistureEnd ?? '—'}` : null,
   ])
   return { header, rows }
 }

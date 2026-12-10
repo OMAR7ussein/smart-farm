@@ -148,6 +148,101 @@ describe('irrigation runs and command acks', () => {
   })
 })
 
+describe('automatic cycles (pulses up to the target)', () => {
+  const pulse = (n, over = {}) => ({
+    run_id: `p${n}`,
+    plot: 1,
+    source: 'auto',
+    target_liters: 0.2,
+    duration_s: null,
+    schedule_id: null,
+    occurrence: null,
+    cmd_id: null,
+    meta: { user_id: 'u1', cycle_id: 'cy1', pulse: n, trigger: 'auto_now', target_pct: 55, moisture: 30 + 8 * (n - 1) },
+    started_at: `2026-12-01T10:0${n}:00+02:00`,
+    ...over,
+  })
+  const done = (n, over) => ({ type: 'run_finished', ...pulse(n, over), result: 'done', reason: null, liters: 0.2, ended_at: `2026-12-01T10:0${n}:10+02:00` })
+  const cycleEnd = (over = {}) => ({
+    type: 'run_cycle_finished',
+    cycle_id: 'cy1',
+    plot: 1,
+    trigger: 'auto_now',
+    cmd_id: null,
+    meta: { user_id: 'u1' },
+    target_pct: 55,
+    moisture_start: 30,
+    moisture_end: 56,
+    pulses: 3,
+    liters: 0.6,
+    started_at: '2026-12-01T10:01:00+02:00',
+    ended_at: '2026-12-01T10:09:00+02:00',
+    result: 'done',
+    reason: 'target_reached',
+    ...over,
+  })
+
+  it('pulses build one cycle (linked to the auto_now command); run_cycle_finished closes it', async () => {
+    const cmd = await prisma.irrigationCommand.create({ data: { farmId: farm.id, plotId: farm.plots[0].id, type: 'AUTO_NOW' } })
+    await send('event', { type: 'run_started', ...pulse(1, { cmd_id: cmd.id }) })
+    let cycle = await prisma.autoCycle.findFirst()
+    expect(cycle).toMatchObject({ piCycleId: 'cy1', plotId: farm.plots[0].id, status: 'RUNNING', manual: true, commandId: cmd.id, targetPct: 55, moistureStart: 30 })
+    await send('event', done(1, { cmd_id: cmd.id }))
+    await send('event', { type: 'run_started', ...pulse(2) })
+    await send('event', done(2))
+    cycle = await prisma.autoCycle.findFirst()
+    expect(cycle).toMatchObject({ status: 'RUNNING', pulses: 2, liters: 0.4 })
+    // the plot shows its cycle in progress (also between pulses, while it soaks)
+    const asClient = asUser(newApp(), (await login(newApp(), client.email)).token)
+    const plots = (await asClient.get(`/api/farms/${farm.id}/plots`)).body.plots
+    expect(plots[0].activeCycle).toMatchObject({ kind: 'cycle', status: 'RUNNING', pulses: 2, deliveredLiters: 0.4 })
+    expect(plots[1].activeCycle).toBeNull()
+
+    await send('event', done(3))
+    await send('event', cycleEnd())
+    cycle = await prisma.autoCycle.findFirst()
+    expect(cycle).toMatchObject({ status: 'DONE', reason: 'target_reached', pulses: 3, liters: 0.6, moistureStart: 30, moistureEnd: 56 })
+    expect(await prisma.irrigationRun.count({ where: { cycleId: cycle.id } })).toBe(3)
+    expect((await prisma.irrigationRun.findFirst({ where: { piRunId: 'p2' } })).pulse).toBe(2)
+
+    // History: one entry for the cycle, its pulses under it, next to ordinary runs.
+    await send('event', { type: 'run_finished', run_id: 'm1', plot: 1, source: 'manual', target_liters: 1, meta: {}, started_at: '2026-12-01T11:00:00+02:00', ended_at: '2026-12-01T11:01:00+02:00', result: 'done', liters: 1 })
+    const runs = (await asClient.get(`/api/farms/${farm.id}/runs`)).body.runs
+    expect(runs.map((r) => r.kind)).toEqual(['run', 'cycle'])
+    expect(runs[1]).toMatchObject({ source: 'AUTOMATIC', manual: true, status: 'DONE', pulses: 3, deliveredLiters: 0.6, moistureStart: 30, moistureEnd: 56, targetPct: 55, durationS: 480 })
+    expect(runs[1].runs.map((r) => r.pulse)).toEqual([1, 2, 3])
+
+    // Reports, CSV and Excel: the cycle is ONE run; the water totals still include every pulse.
+    const sum = (await asClient.get(`/api/farms/${farm.id}/reports/summary?days=30`)).body
+    expect(sum.runsByStatus).toEqual({ DONE: 2 })
+    expect(sum.totalLiters).toBe(1.6)
+    const csv = (await asClient.get(`/api/farms/${farm.id}/reports/export?days=30&format=csv`)).text.trim().split(/\r?\n/)
+    expect(csv).toHaveLength(3) // header + cycle + manual run
+    expect(csv[1]).toContain(',0.6,') // the cycle's total water
+    expect(csv[1]).toMatch(/,3,30 → 56$/) // pulses, moisture before → after
+    const xlsx = await asClient.get(`/api/farms/${farm.id}/reports/export?days=30&format=xlsx`)
+    expect(xlsx.status).toBe(200)
+  })
+
+  it('a cycle that ended without pulse events, a duplicate end, a cycle id on the wrong plot, and the alerts', async () => {
+    await send('event', cycleEnd({ cycle_id: 'lost', pulses: 1, liters: 0.2, moisture_end: null, result: 'stopped_early', reason: 'device_restart' }))
+    expect(await prisma.autoCycle.findFirst({ where: { piCycleId: 'lost' } })).toMatchObject({ status: 'STOPPED_EARLY', reason: 'device_restart', manual: true })
+    await send('event', cycleEnd({ cycle_id: 'lost', pulses: 1, liters: 0.2, moisture_end: null, result: 'stopped_early', reason: 'device_restart' }))
+    expect(await prisma.autoCycle.count()).toBe(1)
+
+    await send('event', { type: 'run_started', ...pulse(1) })
+    await send('event', { type: 'run_started', ...pulse(2, { run_id: 'x', plot: 2 }) }) // same cycle id, another plot
+    expect((await prisma.irrigationRun.findFirst({ where: { piRunId: 'x' } })).cycleId).toBeNull()
+    await send('event', { type: 'run_started', ...pulse(1, { run_id: 'bad', meta: { cycle_id: 'zz', pulse: 'one' } }) }) // bad meta: an ordinary run
+    expect((await prisma.irrigationRun.findFirst({ where: { piRunId: 'bad' } })).cycleId).toBeNull()
+
+    await send('alert', { kind: 'irrigation_failed', plot: 1, run_id: 'cy1', reason: 'moisture_not_rising', message: 'x' })
+    await send('alert', { kind: 'irrigation_stopped_early', plot: 1, run_id: 'cy2', reason: 'max_pulses', message: 'x' })
+    const alerts = await prisma.alert.findMany({ orderBy: { createdAt: 'asc' } })
+    expect(alerts.map((a) => [a.type, a.params.reason])).toEqual([['IRRIGATION_FAILED', 'moisture_not_rising'], ['IRRIGATION_STOPPED_EARLY', 'max_pulses']])
+  })
+})
+
 describe('alerts', () => {
   it('maps the Pi\'s kinds, stores each run\'s alert once, and skips a user\'s own stop', async () => {
     const msg = { kind: 'irrigation_failed', plot: 1, run_id: 'r1', reason: 'no_flow', message: 'Irrigation of plot 1 failed (no_flow)' }

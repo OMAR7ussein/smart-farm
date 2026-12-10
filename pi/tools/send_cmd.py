@@ -4,7 +4,12 @@
   python tools/send_cmd.py stop 2
   python tools/send_cmd.py stop_all
   python tools/send_cmd.py schedule 1 06:30 0.5 --repeat daily
-  python tools/send_cmd.py watch            (print everything the device publishes)"""
+  python tools/send_cmd.py auto 2 35 55       (plot 2 automatic: start below 35 %, water up to 55 %)
+  python tools/send_cmd.py auto_now 2         (water plot 2 up to its target now)
+  python tools/send_cmd.py watch            (print everything the device publishes)
+With the broker ACL (deploy/acl) only the server account may send commands / settings and read what
+the device reports, so pass it:  --user server --password <server MQTT password>.
+The device's own account (the default) works only on a broker without that ACL."""
 import argparse
 import json
 import uuid
@@ -14,7 +19,7 @@ import paho.mqtt.client as mqtt
 from _common import CFG
 
 ap = argparse.ArgumentParser()
-ap.add_argument("action", choices=["start", "stop", "stop_all", "schedule", "auto", "watch"])
+ap.add_argument("action", choices=["start", "stop", "stop_all", "schedule", "auto", "auto_now", "watch"])
 ap.add_argument("args", nargs="*")
 ap.add_argument("--liters", type=float)
 ap.add_argument("--duration", type=float)
@@ -45,9 +50,9 @@ if a.action == "schedule":
          "date": date.today().isoformat(), "weekdays": [int(x) for x in a.weekdays.split(",") if x], "paused": False}
     c.publish(f"{base}/schedules", json.dumps([s]), qos=1, retain=True).wait_for_publish()
     print("schedule set (replaces all schedules):", s)
-elif a.action == "auto":  # auto <plot> <threshold_pct>
-    plot, th = int(a.args[0]), float(a.args[1])
-    cfg = {"plots": [{"plot": plot, "mode": "auto", "threshold_pct": th, "auto_liters": a.liters or 0.3}]}
+elif a.action == "auto":  # auto <plot> <start_below_pct> <target_pct>
+    plot, below, target = int(a.args[0]), float(a.args[1]), float(a.args[2])
+    cfg = {"plots": [{"plot": plot, "mode": "auto", "start_below_pct": below, "target_pct": target}]}
     c.publish(f"{base}/config", json.dumps(cfg), qos=1, retain=True).wait_for_publish()
     print("config sent:", cfg)
 else:

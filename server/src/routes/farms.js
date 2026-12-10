@@ -12,8 +12,8 @@ import { clearDevice, syncConfig } from '../services/deviceLink.js'
 import { audit } from '../services/audit.js'
 
 // Farms. Staff create / delete farms and see all of them; a Client or Member
-// sees only their own farm. Farm settings (name, location, max run time) can
-// also be changed by the farm's Client.
+// sees only their own farm. Farm settings (name, location, max run time, the
+// automatic-mode pulse settings) can also be changed by the farm's Client.
 export const farmsRouter = Router() // authenticated in app.js (domainRouter)
 
 const include = { controller: true, _count: { select: { plots: true } } }
@@ -21,6 +21,14 @@ const include = { controller: true, _count: { select: { plots: true } } }
 // The Pi rejects durations above max_run_s; 10 s … 1 hour covers the maquette and a real farm.
 const maxRunS = z.number().int().min(10).max(3600)
 const timezone = z.string().max(64).refine(isTimeZone, 'INVALID_TIMEZONE')
+// Automatic mode (advanced). Small values fit the maquette, large ones a real farm.
+const AUTO_FIELDS = ['autoPulseLiters', 'autoSoakMin', 'autoMaxPulses', 'autoMaxCycleLiters']
+const autoSettings = {
+  autoPulseLiters: z.number().min(0.05).max(50),
+  autoSoakMin: z.number().min(0.5).max(120),
+  autoMaxPulses: z.number().int().min(1).max(50),
+  autoMaxCycleLiters: z.number().min(0.1).max(100),
+}
 
 farmsRouter.get('/', async (req, res) => {
   const u = req.user
@@ -54,7 +62,7 @@ farmsRouter.patch(
   validate({
     params: farmIdParams,
     body: z
-      .object({ name: label(), location: label(200).nullable(), maxRunS, timezone, active: z.boolean() })
+      .object({ name: label(), location: label(200).nullable(), maxRunS, timezone, active: z.boolean(), ...autoSettings })
       .partial()
       .strict(),
   }),
@@ -64,6 +72,9 @@ farmsRouter.patch(
     if (!canEditFarmSettings(u, before.id)) throw new HttpError(403, 'FORBIDDEN')
     // Enabling/disabling a farm and its time zone are platform decisions.
     if (!isStaff(u) && ('active' in req.body || 'timezone' in req.body)) throw new HttpError(403, 'FORBIDDEN')
+    // A pulse can't be larger than the whole cycle.
+    const pulse = req.body.autoPulseLiters ?? before.autoPulseLiters
+    if ((req.body.autoMaxCycleLiters ?? before.autoMaxCycleLiters) < pulse) throw new HttpError(400, 'CYCLE_LITERS_BELOW_PULSE')
 
     const farm = await prisma.farm.update({ where: { id: before.id }, data: req.body, include })
     const changes = {}
@@ -71,7 +82,7 @@ farmsRouter.patch(
     if (Object.keys(changes).length) {
       await audit(req, { action: 'farm.update', farmId: farm.id, entityType: 'farm', entityId: farm.id, details: { changes } })
     }
-    if (changes.maxRunS) await syncConfig(farm.id)
+    if (changes.maxRunS || AUTO_FIELDS.some((k) => changes[k])) await syncConfig(farm.id)
     res.json({ farm: serializeFarm(farm, u) })
   },
 )

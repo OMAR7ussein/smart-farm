@@ -20,8 +20,10 @@ import { serializeReceipt } from '../services/receipts.js'
 import { serializeDiscount, serializePayment, serializeStatus } from './billingSerializers.js'
 
 // The Client's side of subscriptions: see the status and the payment
-// numbers, send a payment (InstaPay / Vodafone Cash + screenshot), see past
-// payments. Not behind the read-only gate: an expired Client must be able to pay.
+// numbers, send a payment (InstaPay / Vodafone Cash + screenshot, or cash
+// handed over in person: no screenshot, it waits until the Owner / a permitted
+// Admin confirms the money was received), see past payments. Not behind the
+// read-only gate: an expired Client must be able to pay.
 export const subscriptionRouter = Router()
 
 // Memory only; the file is written to disk after its real type is checked.
@@ -59,10 +61,11 @@ subscriptionRouter.get('/subscription', authenticate, async (req, res) => {
 
 const paymentBody = z
   .object({
-    method: z.enum(['INSTAPAY', 'VODAFONE_CASH']),
+    method: z.enum(['INSTAPAY', 'VODAFONE_CASH', 'CASH']),
     amount: z.coerce.number().positive().max(1_000_000).multipleOf(0.01),
     reference: z.string().trim().min(1).max(100).optional(),
     discountCode: z.string().trim().toUpperCase().max(32).optional(),
+    note: z.string().trim().min(1).max(500).optional(),
   })
   .strict()
 
@@ -78,7 +81,9 @@ subscriptionRouter.post(
   validate({ body: paymentBody }),
   async (req, res) => {
     const client = req.user
-    if (!req.file) throw new HttpError(400, 'SCREENSHOT_REQUIRED')
+    const cash = req.body.method === 'CASH'
+    // A transfer needs its screenshot; cash has none (a file sent with it is not kept).
+    if (!cash && !req.file) throw new HttpError(400, 'SCREENSHOT_REQUIRED')
     const settings = await getBillingSettings()
     const sub = await getOrCreateSubscription(client, settings)
     if (await prisma.payment.count({ where: { subscriptionId: sub.id, status: 'PENDING' } })) {
@@ -95,7 +100,7 @@ subscriptionRouter.post(
       discount = direct.find((d) => discountUsable(d)) ?? null
     }
 
-    const { fileName, mime } = await saveScreenshot(req.file.buffer)
+    const { fileName, mime } = cash ? { fileName: null, mime: null } : await saveScreenshot(req.file.buffer)
     let payment
     try {
       payment = await prisma.payment.create({
@@ -105,6 +110,7 @@ subscriptionRouter.post(
           method: req.body.method,
           amount: req.body.amount.toFixed(2),
           reference: req.body.reference ?? null,
+          note: req.body.note ?? null,
           discountId: discount?.id ?? null,
           screenshotPath: fileName,
           screenshotMime: mime,
@@ -112,7 +118,7 @@ subscriptionRouter.post(
         include: { discount: true },
       })
     } catch (err) {
-      await deleteScreenshot(fileName)
+      if (fileName) await deleteScreenshot(fileName)
       throw err
     }
     await audit(req, {
@@ -131,6 +137,7 @@ subscriptionRouter.get('/payments/:id/screenshot', authenticate, validate({ para
   const payment = await prisma.payment.findUnique({ where: { id: req.params.id }, include: { subscription: { select: { clientId: true } } } })
   const allowed = payment && (canManageSubscriptions(req.user) || payment.subscription.clientId === req.user.id)
   if (!allowed) throw new HttpError(404, 'PAYMENT_NOT_FOUND')
+  if (!payment.screenshotPath) throw new HttpError(404, 'FILE_NOT_FOUND') // cash: no screenshot
   res.set('Content-Type', payment.screenshotMime)
   res.set('Content-Disposition', 'inline')
   res.set('Cache-Control', 'private, no-store')

@@ -6,7 +6,7 @@ import { useFarm } from '../shell/FarmProvider'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Dialog } from '../ui/Dialog'
-import { Field, SelectField } from '../ui/Field'
+import { Field, SelectField, TextArea } from '../ui/Field'
 import { Notice } from '../ui/Notice'
 import { Empty, LoadError, Loading, PageHeader, Section } from '../ui/Page'
 import { Table, THead, Td, Th, Tr } from '../ui/Table'
@@ -14,8 +14,9 @@ import { errorText } from '../ui/errors'
 import { PAYMENT_TONE, STATE_TONE, discountText } from '../ui/payments'
 
 // The Client's subscription: where it stands, our InstaPay / Vodafone Cash
-// numbers, sending a payment with its screenshot, and past payments. Works
-// even when the subscription has ended (that's how one renews).
+// numbers, sending a payment (a transfer with its screenshot, or cash handed to
+// the management, which waits until they confirm receipt), and past payments.
+// Works even when the subscription has ended (that's how one renews).
 const MAX_BYTES = 5 * 1024 * 1024
 const TYPES = ['image/jpeg', 'image/png', 'image/webp']
 
@@ -111,12 +112,13 @@ function PaymentNumbers({ info }) {
 
 function PaymentForm({ onSent }) {
   const { t } = useI18n()
-  const [form, setForm] = useState({ method: 'INSTAPAY', amount: '', reference: '', discountCode: '' })
+  const [form, setForm] = useState({ method: 'INSTAPAY', amount: '', reference: '', discountCode: '', note: '' })
   const [file, setFile] = useState(null)
   const [fileError, setFileError] = useState(null)
   const [busy, setBusy] = useState(false)
   const [state, setState] = useState(null)
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
+  const cash = form.method === 'CASH'
 
   function pick(e) {
     const f = e.target.files?.[0] ?? null
@@ -133,9 +135,10 @@ function PaymentForm({ onSent }) {
     const body = new FormData()
     body.set('method', form.method)
     body.set('amount', form.amount)
-    if (form.reference.trim()) body.set('reference', form.reference.trim())
+    if (!cash && form.reference.trim()) body.set('reference', form.reference.trim())
     if (form.discountCode.trim()) body.set('discountCode', form.discountCode.trim())
-    body.set('screenshot', file)
+    if (form.note.trim()) body.set('note', form.note.trim())
+    if (!cash) body.set('screenshot', file)
     try {
       await api('/subscription/payments', { method: 'POST', body })
       setState({ ok: true })
@@ -153,24 +156,29 @@ function PaymentForm({ onSent }) {
         label={t('payments.col.method')}
         value={form.method}
         onChange={set('method')}
-        options={['INSTAPAY', 'VODAFONE_CASH'].map((m) => [m, t(`payments.method.${m}`)])}
+        options={['INSTAPAY', 'VODAFONE_CASH', 'CASH'].map((m) => [m, t(`payments.method.${m}`)])}
       />
+      {cash && <p className="text-xs text-muted">{t('subscriptionPage.cashNote')}</p>}
       <Field label={t('payments.amountEgp')} type="number" min={0.01} step={0.01} value={form.amount} onChange={set('amount')} required />
-      <Field label={t('payments.reference')} hint={t('common.optional')} value={form.reference} onChange={set('reference')} maxLength={100} dir="ltr" />
+      {!cash && <Field label={t('payments.reference')} hint={t('common.optional')} value={form.reference} onChange={set('reference')} maxLength={100} dir="ltr" />}
       <Field label={t('payments.discountCode')} hint={t('common.optional')} value={form.discountCode} onChange={set('discountCode')} maxLength={32} dir="ltr" />
-      <Field
-        label={t('payments.screenshot')}
-        hint={t('payments.screenshotHint')}
-        error={fileError}
-        type="file"
-        accept="image/jpeg,image/png,image/webp"
-        onChange={pick}
-        required
-        className="[&_input]:py-1.5 [&_input]:h-auto"
-      />
+      {cash ? (
+        <TextArea label={t('payments.noteLabel')} hint={t('common.optional')} value={form.note} onChange={set('note')} maxLength={500} rows={2} />
+      ) : (
+        <Field
+          label={t('payments.screenshot')}
+          hint={t('payments.screenshotHint')}
+          error={fileError}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          onChange={pick}
+          required
+          className="[&_input]:py-1.5 [&_input]:h-auto"
+        />
+      )}
       {state?.error && <Notice tone="bad">{errorText(t, state.error)}</Notice>}
       {state?.ok && <Notice tone="ok">{t('subscriptionPage.sent')}</Notice>}
-      <Button type="submit" disabled={busy || !file || Boolean(fileError) || !form.amount}>
+      <Button type="submit" disabled={busy || (!cash && (!file || Boolean(fileError))) || !form.amount}>
         {t('subscriptionPage.sendButton')}
       </Button>
     </form>
@@ -213,13 +221,16 @@ export function PaymentsTable({ payments, showClient = false, actions }) {
                     {p.reference}
                   </span>
                 )}
+                {p.recorded && <span className="block text-xs text-muted">{t('payments.recorded')}</span>}
+                {p.paidAt && <span className="num block text-xs text-muted">{t('payments.paidOn', { date: fmt.date(p.paidAt) })}</span>}
+                {p.note && <span className="block w-48 text-xs text-ink-2">{p.note}</span>}
               </Td>
               <Td end className="num whitespace-nowrap">
                 {t('payments.money', { value: fmt.number(Number(p.amount), 2) })}
                 {p.discount && <span className="block text-xs text-muted">{p.discount.code ?? t('payments.discounted')}</span>}
               </Td>
               <Td>
-                <Badge tone={PAYMENT_TONE[p.status]}>{t(`payments.status.${p.status}`)}</Badge>
+                <Badge tone={PAYMENT_TONE[p.status]}>{t(p.method === 'CASH' && p.status === 'PENDING' ? 'payments.waitingCash' : `payments.status.${p.status}`)}</Badge>
                 {p.rejectReason && <p className="mt-0.5 max-w-60 text-xs text-bad">{p.rejectReason}</p>}
               </Td>
               <Td className="num text-sm text-ink-2">{p.periodStart ? `${fmt.date(p.periodStart)} – ${fmt.date(p.periodEnd)}` : '—'}</Td>
@@ -239,9 +250,11 @@ export function PaymentsTable({ payments, showClient = false, actions }) {
               </Td>
               <Td end>
                 <div className="flex justify-end gap-1">
-                  <Button variant="quiet" size="sm" onClick={() => setViewing(p)}>
-                    {t('payments.viewScreenshot')}
-                  </Button>
+                  {p.hasScreenshot && (
+                    <Button variant="quiet" size="sm" onClick={() => setViewing(p)}>
+                      {t('payments.viewScreenshot')}
+                    </Button>
+                  )}
                   {actions?.(p)}
                 </div>
               </Td>

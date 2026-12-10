@@ -14,7 +14,8 @@ import { Table, THead, Td, Th, Tr } from '../ui/Table'
 import { errorText } from '../ui/errors'
 
 // Farms. Staff see every farm, add, change, disable and delete them; a
-// Client changes their own farm's name, location and maximum run time.
+// Client changes their own farm's name, location, maximum run time and the
+// automatic-mode pulse settings (advanced, for an existing farm).
 export function Farms() {
   const { user } = useAuth()
   const { farms, farm, loading, selectFarm, reloadFarms, readOnly } = useFarm()
@@ -123,6 +124,10 @@ function FarmFormBody({ farm, staff, readOnly = false, onSaved, onCancel }) {
     location: farm?.location ?? '',
     maxRunMin: (farm?.maxRunS ?? 300) / 60,
     active: farm?.active ?? true,
+    autoPulseLiters: farm?.autoPulseLiters ?? 0.2,
+    autoSoakMin: farm?.autoSoakMin ?? 3,
+    autoMaxPulses: farm?.autoMaxPulses ?? 10,
+    autoMaxCycleLiters: farm?.autoMaxCycleLiters ?? 2,
   })
   const [busy, setBusy] = useState(false)
   const [state, setState] = useState(null)
@@ -134,6 +139,9 @@ function FarmFormBody({ farm, staff, readOnly = false, onSaved, onCancel }) {
     setState(null)
     const body = { name: form.name.trim(), location: form.location.trim() || null, maxRunS: Math.round(Number(form.maxRunMin) * 60) }
     if (staff && farm) body.active = form.active
+    if (farm) {
+      for (const k of ['autoPulseLiters', 'autoSoakMin', 'autoMaxPulses', 'autoMaxCycleLiters']) body[k] = Number(form[k])
+    }
     try {
       const d = farm ? await api(`/farms/${farm.id}`, { method: 'PATCH', body }) : await api('/farms', { method: 'POST', body })
       setState({ ok: true })
@@ -161,6 +169,21 @@ function FarmFormBody({ farm, staff, readOnly = false, onSaved, onCancel }) {
         required
         disabled={readOnly}
       />
+      {farm && (
+        <details className="rounded-md border border-line px-3 py-2">
+          <summary className="cursor-pointer font-semibold">{t('farms.auto.title')}</summary>
+          <div className="mt-3 flex flex-col gap-4">
+            <p className="text-sm text-ink-2">{t('farms.auto.note')}</p>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label={t('farms.auto.pulseLiters')} type="number" min={0.05} max={50} step={0.05} value={form.autoPulseLiters} onChange={set('autoPulseLiters')} required disabled={readOnly} />
+              <Field label={t('farms.auto.soakMin')} type="number" min={0.5} max={120} step={0.5} value={form.autoSoakMin} onChange={set('autoSoakMin')} required disabled={readOnly} />
+              <Field label={t('farms.auto.maxPulses')} type="number" min={1} max={50} step={1} value={form.autoMaxPulses} onChange={set('autoMaxPulses')} required disabled={readOnly} />
+              <Field label={t('farms.auto.maxCycleLiters')} type="number" min={0.1} max={100} step={0.1} value={form.autoMaxCycleLiters} onChange={set('autoMaxCycleLiters')} required disabled={readOnly} />
+            </div>
+            <p className="text-sm text-muted">{t('farms.auto.limitsHint')}</p>
+          </div>
+        </details>
+      )}
       {staff && farm && <Check label={t('farms.active')} hint={t('farms.activeHint')} checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} />}
       {state?.error && <Notice tone="bad">{errorText(t, state.error)}</Notice>}
       {state?.ok && !onCancel && <Notice tone="ok">{t('common.saved')}</Notice>}

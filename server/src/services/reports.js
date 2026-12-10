@@ -2,6 +2,7 @@ import { prisma } from '../db.js'
 import { Prisma } from '../generated/prisma/index.js'
 import { hasPlotPermission } from '../auth/permissions.js'
 import { addDays, localDate, zonedToUtc } from './time.js'
+import { serializeCycle } from '../serializers.js'
 
 // Report numbers shared by the Reports page, the CSV / Excel exports and the
 // weekly email, so all of them always agree. Days are the farm's local days.
@@ -41,12 +42,11 @@ export async function farmSummary(user, farm, days, now = new Date()) {
           AND "plotId" IN (${Prisma.join(plotIds.map((id) => Prisma.sql`${id}::uuid`))})
         GROUP BY 1, 2`
     : []
-  const [runsByStatus, alertsByType] = await Promise.all([
-    prisma.irrigationRun.groupBy({
-      by: ['status'],
-      where: { farmId: farm.id, plotId: { in: plotIds }, createdAt: { gte: from, lte: now } },
-      _count: { _all: true },
-    }),
+  // An automatic cycle counts as one run (its pulses are details inside it).
+  const period = { farmId: farm.id, plotId: { in: plotIds }, createdAt: { gte: from, lte: now } }
+  const [runsByStatus, cyclesByStatus, alertsByType] = await Promise.all([
+    prisma.irrigationRun.groupBy({ by: ['status'], where: { ...period, cycleId: null }, _count: { _all: true } }),
+    prisma.autoCycle.groupBy({ by: ['status'], where: period, _count: { _all: true } }),
     prisma.alert.groupBy({
       by: ['type'],
       where: {
@@ -82,18 +82,27 @@ export async function farmSummary(user, farm, days, now = new Date()) {
     totalLiters: round(daily.reduce((sum, d) => sum + d.liters, 0)),
     daily,
     byPlot,
-    runsByStatus: Object.fromEntries(runsByStatus.map((r) => [r.status, r._count._all])),
+    runsByStatus: [...runsByStatus, ...cyclesByStatus].reduce(
+      (acc, r) => ({ ...acc, [r.status]: (acc[r.status] ?? 0) + r._count._all }),
+      {},
+    ),
     alertsByType: Object.fromEntries(alertsByType.map((a) => [a.type, a._count._all])),
   }
 }
 
-/** Every run of the period on the user's reportable plots (for exports), oldest first. */
+/**
+ * The irrigation history of the period on the user's reportable plots (for
+ * exports), oldest first: runs, and each automatic cycle as one entry.
+ */
 export async function periodRuns(user, farm, days, now = new Date(), max = 10000) {
   const plots = await reportablePlots(user, farm.id)
-  const runs = await prisma.irrigationRun.findMany({
-    where: { farmId: farm.id, plotId: { in: plots.map((p) => p.id) }, createdAt: { gte: periodStart(days, farm.timezone, now), lte: now } },
-    orderBy: { createdAt: 'asc' },
-    take: max,
-  })
-  return { plots, runs }
+  const where = { farmId: farm.id, plotId: { in: plots.map((p) => p.id) }, createdAt: { gte: periodStart(days, farm.timezone, now), lte: now } }
+  const [runs, cycles] = await Promise.all([
+    prisma.irrigationRun.findMany({ where: { ...where, cycleId: null }, orderBy: { createdAt: 'asc' }, take: max }),
+    prisma.autoCycle.findMany({ where, orderBy: { createdAt: 'asc' }, take: max }),
+  ])
+  const entries = [...runs.map((r) => ({ kind: 'run', ...r })), ...cycles.map(serializeCycle)]
+    .sort((a, b) => a.createdAt - b.createdAt)
+    .slice(0, max)
+  return { plots, runs: entries }
 }

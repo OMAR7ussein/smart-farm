@@ -18,7 +18,7 @@ from .controller import Controller, Run
 from .storage import Storage
 
 log = logging.getLogger("smartfarm")
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 
 class App:
@@ -34,7 +34,10 @@ class App:
         self.connected = threading.Event()
         self.running = True
         self.schedules = self.store.get("schedules", [])
-        self.ctrl = Controller(cfg, hw, self.store.get("settings", {}), self.now, self.publish)
+        self.ctrl = Controller(cfg, hw, self.store.get("settings", {}), self.now, self.publish,
+                               save_cycles=lambda cycles: self.store.put("cycles", cycles),
+                               last_auto=self.store.get("last_auto", {}),
+                               save_last_auto=lambda d: self.store.put("last_auto", d))
         self.client = self._make_client()
 
     def now(self) -> datetime:
@@ -140,6 +143,8 @@ class App:
                           liters=None if liters is None else float(liters),
                           duration_s=None if dur is None else float(dur), cmd_id=cid, meta=c.get("meta") or {})
                 ok, err = self.ctrl.request(run)
+            elif typ == "auto_now":
+                ok, err = self.ctrl.start_cycle(int(c["plot"]), "auto_now", cmd_id=cid, meta=c.get("meta") or {})
             elif typ == "stop":
                 self.ctrl.stop(int(c["plot"]))
             elif typ == "stop_all":
@@ -179,6 +184,14 @@ class App:
             self.ctrl._finish(Run(plot=int(s["plot"]), source="schedule", liters=float(s["liters"]),
                                   schedule_id=s["id"], occurrence=key), "skipped", "missed_device_off")
 
+    def _report_lost_cycles(self):
+        """Auto cycles that were running when the device stopped (power cut, crash) end as stopped_early."""
+        for cy in self.store.get("cycles", []):
+            self.ctrl.mark_cycle_ended(int(cy["plot"]))  # its cooldown starts now
+            self.publish("event", {"type": "run_cycle_finished", **cy, "moisture_end": None, "result": "stopped_early",
+                                   "reason": "device_restart", "ended_at": self.now().isoformat(timespec="seconds")})
+        self.store.put("cycles", [])
+
     def run(self):
         m = self.cfg["mqtt"]
         self.client.connect_async(m["host"], m["port"], keepalive=m["keepalive"])
@@ -189,6 +202,7 @@ class App:
         iv = self.cfg["intervals"]
         self.ctrl.read_sensors()
         self._report_missed()
+        self._report_lost_cycles()
         nxt = {"tele": 0.0, "hb": 0.0, "sched": 0.0, "auto": 5.0, "sense": 0.0}
         log.info("Smart Farm %s started (%s) device=%s", VERSION, "SIMULATOR" if self.simulated else "real Pi", self.dev)
         while self.running:

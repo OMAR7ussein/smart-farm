@@ -1,7 +1,28 @@
 # /etc/mosquitto/acl
-# The server account can read and write every device's topics
-user server
-topic readwrite sf/#
+# Each account gets only the direction it needs (pi/docs/MQTT.md):
+# the server reads what devices report and writes commands / retained settings;
+# a device writes its own reports and reads only its own commands / settings.
+# A device can't command itself or another device, and the server can't pose as a device.
 
-# Each device can only use its own topics (%u = its MQTT username = device id)
-pattern readwrite sf/%u/#
+# The server account
+user server
+topic read sf/+/status
+topic read sf/+/heartbeat
+topic read sf/+/telemetry
+topic read sf/+/event
+topic read sf/+/alert
+topic read sf/+/ack
+topic write sf/+/cmd
+topic write sf/+/config
+topic write sf/+/schedules
+
+# Every device (%u = its MQTT username = device id): only its own topics
+pattern write sf/%u/status
+pattern write sf/%u/heartbeat
+pattern write sf/%u/telemetry
+pattern write sf/%u/event
+pattern write sf/%u/alert
+pattern write sf/%u/ack
+pattern read sf/%u/cmd
+pattern read sf/%u/config
+pattern read sf/%u/schedules

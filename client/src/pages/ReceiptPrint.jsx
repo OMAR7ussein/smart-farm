@@ -41,7 +41,7 @@ export function ReceiptPrint() {
         : t('report.receipt.noDiscount'),
     ],
     ...(r.discount?.reason ? [[t('report.receipt.discountReason'), r.discount.reason]] : []),
-    [t('report.receipt.approvedBy'), r.approvedBy],
+    [t(r.method === 'CASH' ? 'report.receipt.receivedBy' : 'report.receipt.approvedBy'), r.approvedBy],
   ]
 
   return (

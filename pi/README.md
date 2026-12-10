@@ -17,7 +17,7 @@ pi/
 │   ├── config.py
 │   └── hardware/           # base.py (interface), real.py (GPIO/I2C), sim.py (simulator)
 ├── tools/                  # hardware tests, calibration, send_cmd.py (MQTT test client)
-├── tests/                  # pytest: scheduler + controller safety
+├── tests/                  # pytest: scheduler + controller safety + automatic cycles
 ├── deploy/                 # systemd service, Mosquitto config + ACL
 └── docs/                   # MQTT contract + Arabic setup guide
 ```
@@ -35,7 +35,12 @@ pi/
    For a local Mosquitto with no passwords add `allow_anonymous true` + `listener 1883` to its config.
 3. In a second terminal: `python tools/send_cmd.py watch config.sim.yaml` and in a third e.g.
    `python tools/send_cmd.py start 2 --liters 0.5 config.sim.yaml`.
+   On a broker that uses `deploy/acl` add `--user server --password <server password>` (a device account may
+   only publish its own reports and read its own commands).
    `--fail-flow` makes every run fail (tests the alert path).
+   Automatic mode: `python tools/send_cmd.py auto 2 35 55 config.sim.yaml` (start below 35 %, water up to 55 %),
+   then `python tools/send_cmd.py auto_now 2 config.sim.yaml` to start a cycle at once. In the simulator the water
+   reaches the moisture sensor over ~1 simulated minute (`simulator.soak_s`), like real soil.
 
 ## Unit tests
 ```
@@ -56,5 +61,7 @@ Full step-by-step setup (new Pi → running service) in Arabic: [docs/دليل_�
   `ExecStopPost` (`pinctrl set … op dh`) forces them OFF after any stop, crash included. Keep its pin list and
   `dh`/`dl` the same as the `gpio=` line in config.txt.
 - Every run is limited by `max_run_s` and stops on no-flow or empty tank.
+- Automatic mode waters in pulses (`pulse_liters`, then `soak_min`, read again) until `target_pct`, limited by
+  `max_pulses`, `max_cycle_liters` and a "moisture not rising" check; each pulse is a normal queued run.
 - Schedules/automatic mode run from the last retained config even when the server is down or the subscription expired.
 - All physical measurements in cm.

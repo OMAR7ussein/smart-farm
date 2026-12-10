@@ -5,6 +5,7 @@ import { authenticate, requireRole } from '../middleware/auth.js'
 import { validate } from '../middleware/validate.js'
 import { HttpError } from '../middleware/errors.js'
 import { idParams, uuid } from '../validation/common.js'
+import { addDays, zonedToUtc } from '../services/time.js'
 import { canManageSubscriptions } from '../auth/permissions.js'
 import {
   clientStatus,
@@ -12,6 +13,7 @@ import {
   getOrCreateSubscription,
   paymentPeriod,
   saveBillingSettings,
+  subscriptionEnd,
 } from '../services/subscriptions.js'
 import { sendPaymentApprovedEmail, sendPaymentRejectedEmail } from '../services/emails.js'
 import { incomeReport, incomeWorkbook } from '../services/income.js'
@@ -21,7 +23,8 @@ import { serializeDiscount, serializePayment, serializeStatus } from './billingS
 
 // Managing subscriptions: the Owner, and Admins the Owner gave the
 // subscriptions permission. Reviewing payments (a rejection needs a written
-// reason), free periods, discounts (always with a written reason; an Admin's
+// reason; approving a cash payment means "the money was received"), recording
+// a cash payment for a Client (approved at once, same rules), free periods, discounts (always with a written reason; an Admin's
 // discount waits for the Owner's approval), payment numbers and periods, and
 // income reports. Every decision is in the audit log.
 export const billingRouter = Router()
@@ -107,19 +110,26 @@ async function loadPending(id) {
   return payment
 }
 
-billingRouter.post('/payments/:id/approve', validate({ params: idParams }), async (req, res) => {
-  const pending = await loadPending(req.params.id)
+/**
+ * Approves a pending payment (for cash: the money was received): sets the
+ * period it pays for (the next month by default, or `period`), extends the
+ * subscription, issues the receipt, emails the Client, writes the audit log.
+ */
+async function approvePayment(req, id, period = null) {
+  const pending = await loadPending(id)
   const now = new Date()
   await prisma.$transaction(async (tx) => {
     // Re-read inside the transaction so two reviewers can't both approve.
     const sub = await tx.subscription.findUnique({ where: { id: pending.subscriptionId } })
-    const { periodStart, periodEnd } = paymentPeriod(sub, pending.createdAt)
+    const { periodStart, periodEnd } = period ?? paymentPeriod(sub, pending.paidAt ?? pending.createdAt)
     const { count } = await tx.payment.updateMany({
       where: { id: pending.id, status: 'PENDING' },
       data: { status: 'APPROVED', reviewedById: req.user.id, reviewedAt: now, periodStart, periodEnd },
     })
     if (!count) throw new HttpError(409, 'PAYMENT_ALREADY_REVIEWED')
-    await tx.subscription.update({ where: { id: sub.id }, data: { paidUntil: periodEnd } })
+    // Never shortens a subscription (a recorded payment may cover an earlier period).
+    const paidUntil = sub.paidUntil && sub.paidUntil > periodEnd ? sub.paidUntil : periodEnd
+    await tx.subscription.update({ where: { id: sub.id }, data: { paidUntil } })
     if (pending.discountId) await tx.discount.update({ where: { id: pending.discountId }, data: { usedCount: { increment: 1 } } })
     // Every approved payment gets its receipt in the same transaction.
     const approved = await tx.payment.findUnique({ where: { id: pending.id }, include: receiptSource })
@@ -135,14 +145,78 @@ billingRouter.post('/payments/:id/approve', validate({ params: idParams }), asyn
     entityId: payment.id,
     details: {
       clientEmail: client.email,
+      method: payment.method,
       amount: payment.amount.toFixed(2),
       periodStart: payment.periodStart,
       periodEnd: payment.periodEnd,
       receipt: payment.receipt.number,
     },
   })
-  res.json({ payment: serializePayment(payment) })
+  return payment
+}
+
+billingRouter.post('/payments/:id/approve', validate({ params: idParams }), async (req, res) => {
+  res.json({ payment: serializePayment(await approvePayment(req, req.params.id)) })
 })
+
+// Cash the Owner / a permitted Admin received from a Client: recorded and
+// approved at once (same period rules, receipt, email and audit as an
+// approval). The period defaults to the next month of the subscription.
+// Dates are days in the platform time zone (Africa/Cairo).
+const PLATFORM_TZ = 'Africa/Cairo'
+const day = z.iso.date()
+billingRouter.post(
+  '/payments/cash',
+  validate({
+    body: z
+      .object({
+        clientId: uuid,
+        amount: z.number().positive().max(1_000_000).multipleOf(0.01),
+        paidAt: day,
+        periodStart: day.optional(),
+        periodEnd: day.optional(),
+        note: z.string().trim().min(1).max(500).optional(),
+      })
+      .strict(),
+  }),
+  async (req, res) => {
+    const b = req.body
+    const client = await prisma.user.findUnique({ where: { id: b.clientId } })
+    if (!client || client.role !== 'CLIENT') throw new HttpError(404, 'CLIENT_NOT_FOUND')
+    const paidAt = zonedToUtc(b.paidAt, '00:00', PLATFORM_TZ)
+    if (paidAt > new Date()) throw new HttpError(400, 'PAID_AT_IN_FUTURE')
+    if ((b.periodStart === undefined) !== (b.periodEnd === undefined)) throw new HttpError(400, 'PERIOD_START_AND_END')
+    let period = null
+    if (b.periodStart) {
+      period = { periodStart: zonedToUtc(b.periodStart, '00:00', PLATFORM_TZ), periodEnd: zonedToUtc(b.periodEnd, '00:00', PLATFORM_TZ) }
+      const tooLong = zonedToUtc(addDays(b.periodStart, 366), '00:00', PLATFORM_TZ)
+      if (period.periodEnd <= period.periodStart || period.periodEnd > tooLong) throw new HttpError(400, 'INVALID_PERIOD')
+    }
+    const sub = await getOrCreateSubscription(client, await getBillingSettings())
+    // One open payment at a time: review the Client's pending one first.
+    if (await prisma.payment.count({ where: { subscriptionId: sub.id, status: 'PENDING' } })) throw new HttpError(409, 'PAYMENT_PENDING')
+    const created = await prisma.payment.create({
+      data: {
+        subscriptionId: sub.id,
+        submittedById: req.user.id,
+        method: 'CASH',
+        amount: b.amount.toFixed(2),
+        note: b.note ?? null,
+        recorded: true,
+        paidAt,
+      },
+    })
+    await audit(req, {
+      action: 'payment.record_cash',
+      farmId: client.farmId,
+      entityType: 'payment',
+      entityId: created.id,
+      details: { clientEmail: client.email, amount: created.amount.toFixed(2), paidAt: b.paidAt, periodStart: b.periodStart ?? null, periodEnd: b.periodEnd ?? null, note: b.note ?? null },
+    })
+    const payment = await approvePayment(req, created.id, period)
+    res.status(201).json({ payment: serializePayment(payment), subscriptionEndsAt: subscriptionEnd(await prisma.subscription.findUnique({ where: { id: sub.id } })) })
+  },
+)
 
 billingRouter.post(
   '/payments/:id/reject',

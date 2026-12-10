@@ -29,6 +29,10 @@ export function serializeFarm(farm, user) {
     active: farm.active,
     timezone: farm.timezone,
     maxRunS: farm.maxRunS,
+    autoPulseLiters: farm.autoPulseLiters,
+    autoSoakMin: farm.autoSoakMin,
+    autoMaxPulses: farm.autoMaxPulses,
+    autoMaxCycleLiters: farm.autoMaxCycleLiters,
     tankPercent: farm.tankPercent,
     tankLevelCm: farm.tankLevelCm,
     flowLpm: farm.flowLpm,
@@ -50,6 +54,7 @@ export function serializePlot(plot, user) {
     crop: plot.crop,
     icon: plot.icon,
     moistureThreshold: plot.moistureThreshold,
+    moistureTarget: plot.moistureTarget,
     irrigationMode: plot.irrigationMode,
     durationMinutes: plot.durationMinutes,
     moisture: plot.moisture,
@@ -58,9 +63,14 @@ export function serializePlot(plot, user) {
     valveOpen: plot.valveOpen,
     lastWateredAt: plot.lastWateredAt,
     lastReadingAt: plot.lastReadingAt,
+    // The automatic cycle in progress (also while it soaks), when loaded with `activeCycleInclude`.
+    ...(plot.cycles && { activeCycle: plot.cycles[0] ? serializeCycle(plot.cycles[0]) : null }),
     permissions: plotPermissions(user, plot),
   }
 }
+
+/** Prisma include for serializePlot's activeCycle. */
+export const activeCycleInclude = { cycles: { where: { status: 'RUNNING' }, orderBy: { createdAt: 'desc' }, take: 1 } }
 
 export function serializeDevice(d) {
   return {
@@ -110,6 +120,7 @@ export function serializeSchedule(s, tz, now = new Date()) {
 
 export function serializeRun(r) {
   return {
+    kind: 'run',
     id: r.id,
     farmId: r.farmId,
     plotId: r.plotId,
@@ -118,11 +129,42 @@ export function serializeRun(r) {
     reason: r.reason,
     scheduleId: r.scheduleId,
     commandId: r.commandId,
+    cycleId: r.cycleId ?? null,
+    pulse: r.pulse ?? null,
     targetLiters: r.targetLiters,
     durationS: r.durationS,
     deliveredLiters: r.deliveredLiters,
     startedAt: r.startedAt,
     endedAt: r.endedAt,
+    createdAt: r.createdAt,
+  }
+}
+
+/**
+ * One automatic cycle, shown in the history as one entry (source AUTOMATIC);
+ * `runs` (its pulses, oldest first) when loaded.
+ */
+export function serializeCycle(c) {
+  return {
+    kind: 'cycle',
+    id: c.id,
+    farmId: c.farmId,
+    plotId: c.plotId,
+    source: 'AUTOMATIC',
+    manual: c.manual,
+    status: c.status,
+    reason: c.reason,
+    commandId: c.commandId,
+    targetPct: c.targetPct,
+    moistureStart: c.moistureStart,
+    moistureEnd: c.moistureEnd,
+    pulses: c.pulses,
+    deliveredLiters: c.liters,
+    startedAt: c.startedAt,
+    endedAt: c.endedAt,
+    durationS: c.startedAt && c.endedAt ? Math.max(0, (c.endedAt - c.startedAt) / 1000) : null,
+    createdAt: c.createdAt,
+    ...(c.runs && { runs: c.runs.map(serializeRun) }),
   }
 }
 

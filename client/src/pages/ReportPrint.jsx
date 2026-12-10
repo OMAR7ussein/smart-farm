@@ -184,7 +184,9 @@ function PrintBody({ farm, data, days }) {
             rows={[...runs].reverse().map((x) => [
               fmt.dateTime(x.startedAt),
               plotName[x.plotId] ?? '—',
-              t(`report.sourceNames.${x.source}`),
+              x.kind === 'cycle'
+                ? `${t('report.sourceNames.AUTOMATIC')} — ${t('report.cyclePulses', { n: fmt.number(x.pulses) })}`
+                : t(`report.sourceNames.${x.source}`),
               [t(`report.status.${x.status}`), reason(x)].filter(Boolean).join(' — '),
               L(x.deliveredLiters),
               fmt.duration(x.durationS),

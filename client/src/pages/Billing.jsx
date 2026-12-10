@@ -21,7 +21,9 @@ import { PaymentsTable } from './Subscription'
 import { STATE_TONE, discountText } from '../ui/payments'
 
 // Platform subscriptions: the Owner, and Admins the Owner allowed. Review
-// payments (a rejection needs a reason the Client sees), free periods,
+// payments (a rejection needs a reason the Client sees; a Client's cash payment
+// is approved by confirming the money arrived), record cash received directly,
+// free periods,
 // discounts (an Admin's wait for the Owner), payment numbers and periods
 // (the Owner changes them), and income.
 export function Billing() {
@@ -53,7 +55,7 @@ export function Billing() {
 }
 
 function Payments({ onReviewed }) {
-  const { t } = useI18n()
+  const { t, fmt } = useI18n()
   const [status, setStatus] = useState('PENDING')
   const { data, error, reload } = useLoad(() => api(`/billing/payments?status=${status}&limit=100`).then((d) => d.payments), [status])
   const [approving, setApproving] = useState(null)
@@ -86,7 +88,7 @@ function Payments({ onReviewed }) {
               p.status === 'PENDING' && (
                 <>
                   <Button size="sm" variant="secondary" onClick={() => setApproving(p)}>
-                    {t('billing.approve')}
+                    {t(p.method === 'CASH' ? 'billing.confirmCash' : 'billing.approve')}
                   </Button>
                   <Button size="sm" variant="quiet" onClick={() => setRejecting(p)} className="text-bad hover:text-bad">
                     {t('billing.reject')}
@@ -100,9 +102,9 @@ function Payments({ onReviewed }) {
       <ConfirmDialog
         open={Boolean(approving)}
         onClose={() => setApproving(null)}
-        title={t('billing.approveTitle')}
-        body={approving && t('billing.approveBody', { name: approving.client?.name, amount: approving.amount })}
-        confirmLabel={t('billing.approve')}
+        title={t(approving?.method === 'CASH' ? 'billing.confirmCashTitle' : 'billing.approveTitle')}
+        body={approving && t(approving.method === 'CASH' ? 'billing.confirmCashBody' : 'billing.approveBody', { name: approving.client?.name, amount: fmt.number(Number(approving.amount), 2) })}
+        confirmLabel={t(approving?.method === 'CASH' ? 'billing.confirmCash' : 'billing.approve')}
         onConfirm={async () => {
           await api(`/billing/payments/${approving.id}/approve`, { method: 'POST' })
           done()
@@ -160,12 +162,19 @@ function Subscriptions() {
   const { t, fmt } = useI18n()
   const { data, error, reload } = useLoad(() => api('/billing/subscriptions').then((d) => d.subscriptions), [])
   const [editing, setEditing] = useState(null)
+  const [recording, setRecording] = useState(null)
+  const [recorded, setRecorded] = useState(null)
   if (error && !data) return <LoadError error={error} onRetry={reload} />
   if (!data) return <Loading />
   if (!data.length) return <Empty>{t('billing.noClients')}</Empty>
   return (
     <Section flush>
-      <Table minWidth={820}>
+      {recorded && (
+        <Notice tone="ok" className="m-3">
+          {t('billing.cashRecorded', { date: fmt.date(recorded, { day: 'numeric', month: 'long', year: 'numeric' }) })}
+        </Notice>
+      )}
+      <Table minWidth={900}>
         <THead>
           <Th>{t('payments.col.client')}</Th>
           <Th>{t('payments.col.status')}</Th>
@@ -195,16 +204,110 @@ function Subscriptions() {
               <Td className="num text-sm text-ink-2">{fmt.date(s.freeUntil, { day: 'numeric', month: 'short', year: 'numeric' })}</Td>
               <Td className="num text-sm text-ink-2">{s.paidUntil ? fmt.date(s.paidUntil, { day: 'numeric', month: 'short', year: 'numeric' }) : '—'}</Td>
               <Td end>
-                <Button size="sm" variant="quiet" onClick={() => setEditing(s)}>
-                  {t('billing.setFree')}
-                </Button>
+                <div className="flex justify-end gap-1">
+                  <Button size="sm" variant="quiet" onClick={() => setRecording(s)}>
+                    {t('billing.recordCash')}
+                  </Button>
+                  <Button size="sm" variant="quiet" onClick={() => setEditing(s)}>
+                    {t('billing.setFree')}
+                  </Button>
+                </div>
               </Td>
             </Tr>
           ))}
         </tbody>
       </Table>
       {editing && <FreeUntilDialog sub={editing} onClose={() => setEditing(null)} onDone={reload} />}
+      {recording && (
+        <CashDialog
+          sub={recording}
+          onClose={() => setRecording(null)}
+          onDone={(endsAt) => {
+            setRecorded(endsAt)
+            reload()
+          }}
+        />
+      )}
     </Section>
+  )
+}
+
+const cairoDay = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(d)
+
+/** YYYY-MM-DD plus whole months, clamped to the month's last day (Jan 31 → Feb 28). */
+function addMonth(day) {
+  const [y, m, d] = day.split('-').map(Number)
+  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate()
+  return new Date(Date.UTC(y, m, Math.min(d, last))).toISOString().slice(0, 10)
+}
+
+/** Cash handed to the Owner / an Admin: recorded and approved in one go, receipt in their name. */
+function CashDialog({ sub, onClose, onDone }) {
+  const { t } = useI18n()
+  const [today] = useState(() => cairoDay(new Date()))
+  const [form, setForm] = useState(() => {
+    // A new period starts where the current one ends, or today if it already ended.
+    const ends = cairoDay(new Date(sub.status.endsAt))
+    const from = ends > today ? ends : today
+    return { amount: '', paidAt: today, periodStart: from, periodEnd: addMonth(from), note: '' }
+  })
+  const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
+  async function submit(e) {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await api('/billing/payments/cash', {
+        method: 'POST',
+        body: {
+          clientId: sub.client.id,
+          amount: Number(form.amount),
+          paidAt: form.paidAt,
+          periodStart: form.periodStart,
+          periodEnd: form.periodEnd,
+          ...(form.note.trim() && { note: form.note.trim() }),
+        },
+      })
+      onDone(res.subscriptionEndsAt)
+      onClose()
+    } catch (err) {
+      setError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={t('billing.recordCashTitle', { name: sub.client.name })}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
+          <Button type="submit" form="cash-form" disabled={busy || !form.amount || !form.paidAt || !form.periodStart || !form.periodEnd}>
+            {t('billing.recordCash')}
+          </Button>
+        </>
+      }
+    >
+      <form id="cash-form" onSubmit={submit} className="grid grid-cols-2 gap-4">
+        <p className="col-span-2 text-sm text-ink-2">{t('billing.recordCashHint')}</p>
+        <Field label={t('payments.amountEgp')} type="number" min={0.01} step={0.01} value={form.amount} onChange={set('amount')} required />
+        <Field label={t('billing.paidAt')} type="date" max={today} value={form.paidAt} onChange={set('paidAt')} required />
+        <Field label={t('billing.periodFrom')} type="date" value={form.periodStart} onChange={set('periodStart')} required />
+        <Field label={t('billing.periodTo')} type="date" min={form.periodStart} value={form.periodEnd} onChange={set('periodEnd')} required />
+        <TextArea label={t('payments.noteLabel')} hint={t('common.optional')} value={form.note} onChange={set('note')} maxLength={500} rows={2} className="col-span-2" />
+        {error && (
+          <Notice tone="bad" className="col-span-2">
+            {errorText(t, error)}
+          </Notice>
+        )}
+      </form>
+    </Dialog>
   )
 }
 

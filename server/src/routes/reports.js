@@ -6,7 +6,7 @@ import { HttpError } from '../middleware/errors.js'
 import { loadFarm, loadPlot } from '../middleware/loaders.js'
 import { farmIdParams, idParams, reportDays, uuid } from '../validation/common.js'
 import { hasPlotPermission } from '../auth/permissions.js'
-import { serializeRun } from '../serializers.js'
+import { serializeCycle, serializeRun } from '../serializers.js'
 import { farmSummary, periodRuns, periodStart, reportablePlots, round } from '../services/reports.js'
 import { farmReportWorkbook, runRows, toCsv } from '../services/exports.js'
 
@@ -34,16 +34,26 @@ reportsRouter.get(
     const { plotId, days, limit, before } = req.validQuery
     const allowed = (await reportablePlots(req.user, farm.id)).map((p) => p.id)
     if (plotId && !allowed.includes(plotId)) throw new HttpError(404, 'PLOT_NOT_FOUND')
-    const runs = await prisma.irrigationRun.findMany({
-      where: {
-        farmId: farm.id,
-        plotId: plotId ?? { in: allowed },
-        createdAt: { ...(before && { lt: new Date(before) }), ...(days && { gte: periodStart(days, farm.timezone) }) },
-      },
-      orderBy: { createdAt: 'desc' },
-      take: limit,
-    })
-    res.json({ runs: runs.map(serializeRun) })
+    const where = {
+      farmId: farm.id,
+      plotId: plotId ?? { in: allowed },
+      createdAt: { ...(before && { lt: new Date(before) }), ...(days && { gte: periodStart(days, farm.timezone) }) },
+    }
+    // History entries, newest first: runs, and each automatic cycle as one
+    // entry with its pulses under it (the pulses aren't listed on their own).
+    const [runs, cycles] = await Promise.all([
+      prisma.irrigationRun.findMany({ where: { ...where, cycleId: null }, orderBy: { createdAt: 'desc' }, take: limit }),
+      prisma.autoCycle.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+        include: { runs: { orderBy: { createdAt: 'asc' } } },
+      }),
+    ])
+    const entries = [...runs.map(serializeRun), ...cycles.map(serializeCycle)]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, limit)
+    res.json({ runs: entries })
   },
 )
 

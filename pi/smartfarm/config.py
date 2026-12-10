@@ -26,8 +26,14 @@ DEFAULTS = {
         "min_flow_lpm": 0.2,
         "valve_lead_s": 0.5,       # open valve this long before the pump
         "schedule_grace_min": 10,  # run a schedule up to N minutes late (e.g. after a reboot)
-        "auto_cooldown_min": 30,   # don't auto-irrigate the same plot again within N minutes
-        "auto_default_liters": 0.5,
+        "auto_cooldown_min": 30,   # after an auto cycle ends, don't start another on that plot for N minutes
+        # Automatic mode: water in pulses until target_pct (the server sends the first four per farm)
+        "pulse_liters": 0.2,       # water per pulse
+        "soak_min": 3,             # wait after each pulse before reading the moisture again
+        "max_pulses": 10,          # per cycle
+        "max_cycle_liters": 2.0,   # per cycle
+        "not_rising_pulses": 3,    # fail the cycle if the moisture rose less than min_rise_pct
+        "min_rise_pct": 1.0,       #   over this many pulses (sensor out of the soil / broken pipe)
     },
     "plots": 6,
     "hardware": {
@@ -45,7 +51,8 @@ DEFAULTS = {
         "flow_pulses_per_liter": 450.0,  # YF-S201 nominal; MEASURE with tools/test_flow.py
         "tank": {"distance_full_cm": 4.0, "distance_empty_cm": 22.0},  # sensor -> water surface
     },
-    "simulator": {"speed": 1.0, "flow_lpm": 1.8, "tank_liters": 3.0, "dry_rate_pct_per_min": 0.5},
+    "simulator": {"speed": 1.0, "flow_lpm": 1.8, "tank_liters": 3.0, "dry_rate_pct_per_min": 0.5,
+                  "soak_s": 60},  # watering reaches the moisture sensor over ~1 simulated minute
 }
 
 

@@ -71,6 +71,8 @@ export const emailTexts = {
       reasons: {
         no_flow: 'No water flowed.',
         tank_empty: 'The tank was empty.',
+        moisture_not_rising: 'The soil moisture did not rise after several pulses of water. Check the moisture sensor and the pipe of this plot.',
+        sensor_fault: 'The moisture sensor of this plot stopped responding during automatic irrigation.',
       },
     },
   },
@@ -145,6 +147,8 @@ export const emailTexts = {
       reasons: {
         no_flow: 'المية ما نزلتش.',
         tank_empty: 'الخزان كان فاضي.',
+        moisture_not_rising: 'الرطوبة ما زادتش بعد كذا دفعة مية. اتأكد من حساس الرطوبة والخرطوم بتوع القطعة دي.',
+        sensor_fault: 'حساس الرطوبة بتاع القطعة دي وقف وهو بيروي أوتوماتيك.',
       },
     },
   },

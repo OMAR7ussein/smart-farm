@@ -39,19 +39,36 @@ const MODE_TO_PI = { AUTOMATIC: 'auto', MANUAL: 'manual', TIMED: 'manual' }
 
 /**
  * The retained `config` for a farm. Only what the website controls is sent:
- * max_run_s and, per plot, the mode and moisture threshold. Everything else
- * keeps the Pi's own defaults (config.yaml).
+ * max_run_s, the automatic-mode pulse settings and, per plot, the mode and
+ * the start-below / target moisture. Everything else keeps the Pi's own
+ * defaults (config.yaml).
  */
 export async function buildConfig(farmId) {
   const farm = await prisma.farm.findUnique({
     where: { id: farmId },
-    select: { maxRunS: true, plots: { select: { channel: true, irrigationMode: true, moistureThreshold: true } } },
+    select: {
+      maxRunS: true,
+      autoPulseLiters: true,
+      autoSoakMin: true,
+      autoMaxPulses: true,
+      autoMaxCycleLiters: true,
+      plots: { select: { channel: true, irrigationMode: true, moistureThreshold: true, moistureTarget: true } },
+    },
   })
   return {
     max_run_s: farm.maxRunS,
+    pulse_liters: farm.autoPulseLiters,
+    soak_min: farm.autoSoakMin,
+    max_pulses: farm.autoMaxPulses,
+    max_cycle_liters: farm.autoMaxCycleLiters,
     plots: farm.plots
       .sort((a, b) => a.channel - b.channel)
-      .map((p) => ({ plot: p.channel, mode: MODE_TO_PI[p.irrigationMode], threshold_pct: p.moistureThreshold })),
+      .map((p) => ({
+        plot: p.channel,
+        mode: MODE_TO_PI[p.irrigationMode],
+        start_below_pct: p.moistureThreshold,
+        target_pct: p.moistureTarget,
+      })),
   }
 }
 

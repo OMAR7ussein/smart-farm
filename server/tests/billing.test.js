@@ -172,7 +172,7 @@ describe('payments', () => {
     const big = Buffer.concat([PNG, Buffer.alloc(5 * 1024 * 1024)])
     expect((await sendPayment(tokens.client2, {}, big)).status).toBe(413)
     expect((await sendPayment(tokens.client2, { amount: '-5' })).status).toBe(400)
-    expect((await sendPayment(tokens.client2, { method: 'CASH' })).status).toBe(400)
+    expect((await sendPayment(tokens.client2, { method: 'PAYPAL' })).status).toBe(400)
     expect((await sendPayment(tokens.member)).status).toBe(403)
     expect((await sendPayment(tokens.admin)).status).toBe(403)
   })
@@ -360,6 +360,76 @@ describe('receipts (step 4b)', () => {
     const b = (await sendPayment(tokens.client2)).body.payment
     const [ra, rb] = await Promise.all([approve('owner', a.id), approve('adminBilling', b.id)])
     expect([ra.receipt.number, rb.receipt.number].sort()).toEqual([`SF-${year()}-0001`, `SF-${year()}-0002`])
+  })
+})
+
+describe('cash payments', () => {
+  const year = () => zonedParts(new Date(), 'Africa/Cairo').year
+  const day = (d) => new Date(d).toISOString().slice(0, 10)
+
+  it('the Client pays cash: no screenshot, waits until a manager confirms the money was received', async () => {
+    await expire(client)
+    const res = await sendPayment(tokens.client, { method: 'CASH', amount: '150', note: 'Handed to Ahmed at the farm' }, null)
+    expect(res.status).toBe(201)
+    expect(res.body.payment).toMatchObject({ method: 'CASH', status: 'PENDING', hasScreenshot: false, note: 'Handed to Ahmed at the farm', recorded: false })
+    const row = await prisma.payment.findUnique({ where: { id: res.body.payment.id } })
+    expect(row.screenshotPath).toBeNull()
+    expect((await as.client.get(`/api/payments/${row.id}/screenshot`)).status).toBe(404)
+    // Same rules as a transfer: one pending payment at a time, and read-only is held off while it waits.
+    expect((await sendPayment(tokens.client, { method: 'CASH' }, null)).body.error.code).toBe('PAYMENT_PENDING')
+    expect((await as.client.get('/api/subscription')).body.status.readOnly).toBe(false)
+    // A transfer still needs its screenshot.
+    expect((await sendPayment(tokens.client2, { method: 'INSTAPAY' }, null)).body.error.code).toBe('SCREENSHOT_REQUIRED')
+
+    // Only the Owner or an Admin with the subscriptions permission confirms it.
+    expect((await as.admin.post(`/api/billing/payments/${row.id}/approve`)).status).toBe(403)
+    const approved = (await as.adminBilling.post(`/api/billing/payments/${row.id}/approve`)).body.payment
+    expect(approved).toMatchObject({ status: 'APPROVED', method: 'CASH' })
+    expect(approved.receipt.number).toBe(`SF-${year()}-0001`)
+    const receipt = (await as.client.get(`/api/receipts/${approved.receipt.id}`)).body.receipt
+    expect(receipt).toMatchObject({ method: 'CASH', amount: '150.00', approvedBy: adminBilling.name })
+    const status = (await as.client.get('/api/subscription')).body.status
+    expect(status).toMatchObject({ state: 'ACTIVE', readOnly: false })
+    expect(await prisma.auditLog.count({ where: { action: 'payment.approve', details: { path: ['method'], equals: 'CASH' } } })).toBe(1)
+  })
+
+  it('a manager records cash for a Client: approved at once, receipt, extends the subscription, audited', async () => {
+    const before = (await as.owner.get('/api/billing/subscriptions')).body.subscriptions.find((s) => s.client.id === client.id).status.endsAt
+    const res = await as.owner.post('/api/billing/payments/cash', { clientId: client.id, amount: 200, paidAt: day(Date.now()), note: 'Paid at the office' })
+    expect(res.status).toBe(201)
+    expect(res.body.payment).toMatchObject({ method: 'CASH', status: 'APPROVED', recorded: true, note: 'Paid at the office', amount: '200.00' })
+    // Default period: the next month of the subscription (from the trial end).
+    expect(res.body.payment.periodStart).toBe(before)
+    expect(new Date(res.body.subscriptionEndsAt) > new Date(before)).toBe(true)
+    const receipt = (await as.client.get(`/api/receipts/${res.body.payment.receipt.id}`)).body.receipt
+    expect(receipt).toMatchObject({ method: 'CASH', amount: '200.00', approvedBy: owner.name, client: { name: client.name } })
+    expect((await as.client.get('/api/subscription')).body.payments[0]).toMatchObject({ method: 'CASH', recorded: true })
+    expect(await prisma.auditLog.count({ where: { action: 'payment.record_cash' } })).toBe(1)
+    expect(await prisma.auditLog.count({ where: { action: 'payment.approve' } })).toBe(1)
+
+    // A chosen period (Cairo days); a period in the past never shortens the subscription.
+    const ends = (await prisma.subscription.findUnique({ where: { clientId: client.id } })).paidUntil
+    const old = await as.adminBilling.post('/api/billing/payments/cash', { clientId: client.id, amount: 50, paidAt: '2026-01-05', periodStart: '2026-01-01', periodEnd: '2026-02-01' })
+    expect(old.status).toBe(201)
+    expect(old.body.payment.periodStart).toBe('2025-12-31T22:00:00.000Z') // 1 Jan 00:00 Cairo
+    expect((await prisma.subscription.findUnique({ where: { clientId: client.id } })).paidUntil).toEqual(ends)
+  })
+
+  it('recording cash: managers only, a real Client, valid dates, not over a pending payment', async () => {
+    const ok = { clientId: client.id, amount: 100, paidAt: day(Date.now()) }
+    expect((await as.admin.post('/api/billing/payments/cash', ok)).status).toBe(403)
+    expect((await as.client.post('/api/billing/payments/cash', ok)).status).toBe(403)
+    expect((await as.owner.post('/api/billing/payments/cash', { ...ok, clientId: member.id })).status).toBe(404)
+    for (const bad of [{ amount: 0 }, { amount: 10.001 }, { paidAt: '10/12/2026' }, { note: '' }, { method: 'CASH' }]) {
+      expect((await as.owner.post('/api/billing/payments/cash', { ...ok, ...bad })).status, JSON.stringify(bad)).toBe(400)
+    }
+    expect((await as.owner.post('/api/billing/payments/cash', { ...ok, paidAt: day(Date.now() + 3 * DAY) })).body.error.code).toBe('PAID_AT_IN_FUTURE')
+    expect((await as.owner.post('/api/billing/payments/cash', { ...ok, periodStart: '2027-01-01' })).body.error.code).toBe('PERIOD_START_AND_END')
+    expect((await as.owner.post('/api/billing/payments/cash', { ...ok, periodStart: '2027-02-01', periodEnd: '2027-01-01' })).body.error.code).toBe('INVALID_PERIOD')
+    expect((await as.owner.post('/api/billing/payments/cash', { ...ok, periodStart: '2027-01-01', periodEnd: '2028-06-01' })).body.error.code).toBe('INVALID_PERIOD')
+    await sendPayment(tokens.client)
+    expect((await as.owner.post('/api/billing/payments/cash', ok)).body.error.code).toBe('PAYMENT_PENDING')
+    expect(await prisma.payment.count({ where: { recorded: true } })).toBe(0)
   })
 })
 

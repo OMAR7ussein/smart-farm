@@ -225,6 +225,7 @@ function PlotForm({ plot, farmId, staff, takenChannels, onClose, onSaved }) {
     name: plot?.name ?? '',
     crop: plot?.crop ?? '',
     moistureThreshold: plot?.moistureThreshold ?? 35,
+    moistureTarget: plot?.moistureTarget ?? 55,
     channel: plot?.channel ?? nextChannel(takenChannels),
   })
   const [busy, setBusy] = useState(false)
@@ -236,7 +237,12 @@ function PlotForm({ plot, farmId, staff, takenChannels, onClose, onSaved }) {
     e.preventDefault()
     setBusy(true)
     setError(null)
-    const body = { name: form.name.trim(), crop: form.crop.trim(), moistureThreshold: Number(form.moistureThreshold) }
+    const body = {
+      name: form.name.trim(),
+      crop: form.crop.trim(),
+      moistureThreshold: Number(form.moistureThreshold),
+      moistureTarget: Number(form.moistureTarget),
+    }
     if (staff) body.channel = Number(form.channel)
     try {
       const d = plot
@@ -273,12 +279,21 @@ function PlotForm({ plot, farmId, staff, takenChannels, onClose, onSaved }) {
           label={t('plots.threshold')}
           hint={t('plots.thresholdHint')}
           type="number"
-          min={0}
-          max={100}
+          min={5}
+          max={95}
           value={form.moistureThreshold}
           onChange={set('moistureThreshold')}
           required
-          className={staff ? '' : 'col-span-2'}
+        />
+        <Field
+          label={t('plots.target')}
+          hint={t('plots.targetHint')}
+          type="number"
+          min={5}
+          max={95}
+          value={form.moistureTarget}
+          onChange={set('moistureTarget')}
+          required
         />
         {staff && (
           <Field
@@ -291,6 +306,7 @@ function PlotForm({ plot, farmId, staff, takenChannels, onClose, onSaved }) {
             value={form.channel}
             onChange={set('channel')}
             required
+            className="col-span-2"
           />
         )}
         {error && (

@@ -2,7 +2,7 @@ import { prisma } from '../db.js'
 import { logger } from '../logger.js'
 import { emit } from '../realtime/hub.js'
 import { raiseAlert } from '../services/alerts.js'
-import { SCHEMAS } from './schemas.js'
+import { SCHEMAS, pulseMetaSchema } from './schemas.js'
 
 // What the server does with each message from a Pi (pi/docs/MQTT.md).
 // The broker's ACL guarantees a device can only publish under its own
@@ -211,9 +211,92 @@ async function ownIds(farmId, msg) {
   return { scheduleId: schedule?.id ?? null, commandId: command?.id ?? null }
 }
 
+/**
+ * The AutoCycle row of a pulse (created by its first pulse event). Its sums
+ * are kept up to date from the pulses until run_cycle_finished.
+ */
+async function cycleOf(farmId, plotId, msg, commandId) {
+  if (msg.source !== 'auto' || !msg.meta) return null
+  const parsed = pulseMetaSchema.safeParse(msg.meta)
+  if (!parsed.success) return null
+  const m = parsed.data
+  const key = { farmId_piCycleId: { farmId, piCycleId: m.cycle_id } }
+  const startedAt = msg.started_at ? new Date(msg.started_at) : null
+  const cycle = await prisma.autoCycle.upsert({
+    where: key,
+    create: {
+      farmId,
+      plotId,
+      piCycleId: m.cycle_id,
+      manual: m.trigger === 'auto_now',
+      commandId: m.pulse === 1 ? commandId : null,
+      meta: msg.meta,
+      status: 'RUNNING',
+      targetPct: m.target_pct ?? null,
+      moistureStart: m.pulse === 1 ? (m.moisture ?? null) : null,
+      startedAt,
+    },
+    update: {},
+  })
+  if (cycle.plotId !== plotId) return null // a cycle id can't move to another plot
+  return { cycle, pulse: m.pulse }
+}
+
+async function refreshCycleSums(cycleId) {
+  const agg = await prisma.irrigationRun.aggregate({
+    where: { cycleId, status: { not: 'RUNNING' }, OR: [{ deliveredLiters: { gt: 0 } }, { status: 'DONE' }] },
+    _count: { _all: true },
+    _sum: { deliveredLiters: true },
+  })
+  await prisma.autoCycle.updateMany({
+    where: { id: cycleId, status: 'RUNNING' },
+    data: { pulses: agg._count._all, liters: agg._sum.deliveredLiters ?? 0 },
+  })
+}
+
+async function handleCycleFinished(farmId, msg) {
+  const plot = await prisma.plot.findUnique({ where: { farmId_channel: { farmId, channel: msg.plot } }, select: { id: true } })
+  if (!plot) return
+  const key = { farmId_piCycleId: { farmId, piCycleId: msg.cycle_id } }
+  const existing = await prisma.autoCycle.findUnique({ where: key, select: { plotId: true } })
+  if (existing && existing.plotId !== plot.id) return
+  const command =
+    msg.cmd_id && UUID.test(msg.cmd_id)
+      ? await prisma.irrigationCommand.findFirst({ where: { id: msg.cmd_id, farmId }, select: { id: true } })
+      : null
+  const finished = {
+    status: RESULT[msg.result],
+    reason: msg.reason ?? null,
+    pulses: msg.pulses,
+    liters: msg.liters,
+    targetPct: msg.target_pct ?? null,
+    moistureStart: msg.moisture_start ?? null,
+    moistureEnd: msg.moisture_end ?? null,
+    startedAt: msg.started_at ? new Date(msg.started_at) : null,
+    endedAt: new Date(msg.ended_at),
+  }
+  const cycle = await prisma.autoCycle.upsert({
+    where: key,
+    create: {
+      farmId,
+      plotId: plot.id,
+      piCycleId: msg.cycle_id,
+      manual: msg.trigger === 'auto_now',
+      commandId: command?.id ?? null,
+      meta: msg.meta ?? {},
+      ...finished,
+    },
+    update: { ...finished, ...(command && { commandId: command.id }) },
+  })
+  emit({ type: 'run', farmId, plotId: plot.id, data: { cycleId: cycle.id, status: cycle.status } })
+}
+
 async function handleEvent(farmId, msg) {
+  if (msg.type === 'run_cycle_finished') return handleCycleFinished(farmId, msg)
   const plot = await prisma.plot.findUnique({ where: { farmId_channel: { farmId, channel: msg.plot } }, select: { id: true, lastWateredAt: true } })
   if (!plot) return
+  const ids = await ownIds(farmId, msg)
+  const pulse = await cycleOf(farmId, plot.id, msg, ids.commandId)
   const key = { farmId_piRunId: { farmId, piRunId: msg.run_id } }
   const startedAt = msg.started_at ? new Date(msg.started_at) : null
   const common = {
@@ -222,7 +305,8 @@ async function handleEvent(farmId, msg) {
     occurrence: msg.occurrence ?? null,
     meta: msg.meta ?? {},
     startedAt,
-    ...(await ownIds(farmId, msg)),
+    ...ids,
+    ...(pulse && { cycleId: pulse.cycle.id, pulse: pulse.pulse }),
   }
 
   let run
@@ -252,6 +336,7 @@ async function handleEvent(farmId, msg) {
     })
     const watered = (msg.liters ?? 0) > 0 && (!plot.lastWateredAt || endedAt > plot.lastWateredAt)
     await prisma.plot.update({ where: { id: plot.id }, data: { valveOpen: false, ...(watered && { lastWateredAt: endedAt }) } })
+    if (pulse) await refreshCycleSums(pulse.cycle.id)
   }
   emit({ type: 'run', farmId, plotId: plot.id, data: { runId: run.id, status: run.status } })
 }

@@ -15,7 +15,9 @@ import { audit } from '../services/audit.js'
 // The Pi answers on `ack` and reports the run on `event`; both update the
 // command / run history in step 5. Every command is recorded in the audit log.
 //
-// - start / stop one plot: controlIrrigation on that plot.
+// - start / stop one plot: controlIrrigation on that plot. On a plot in
+//   automatic mode "start" is auto-now: an automatic cycle right away, in
+//   pulses up to the plot's target moisture (no amount / duration).
 // - stop all / sync: staff and the farm's Client.
 export const irrigationRouter = Router() // authenticated in app.js (domainRouter)
 
@@ -48,6 +50,14 @@ irrigationRouter.post(
   },
 )
 
+irrigationRouter.post('/plots/:id/irrigation/auto-now', validate({ params: idParams }), async (req, res) => {
+  const plot = await loadPlot(req.user, req.params.id)
+  if (!hasPlotPermission(req.user, plot, 'controlIrrigation')) throw new HttpError(403, 'FORBIDDEN')
+  if (plot.irrigationMode !== 'AUTOMATIC') throw new HttpError(409, 'NOT_AUTOMATIC')
+  const command = await issue(req, plot.farmId, { type: 'AUTO_NOW', plot, requireOnline: true })
+  res.status(202).json({ command })
+})
+
 irrigationRouter.post('/plots/:id/irrigation/stop', validate({ params: idParams }), async (req, res) => {
   const plot = await loadPlot(req.user, req.params.id)
   if (!hasPlotPermission(req.user, plot, 'controlIrrigation')) throw new HttpError(403, 'FORBIDDEN')
@@ -67,7 +77,7 @@ irrigationRouter.post('/farms/:farmId/irrigation/sync', validate({ params: farmI
   res.status(202).json({ command: await issue(req, farm.id, { type: 'SYNC' }) })
 })
 
-const PI_TYPE = { START: 'start', STOP: 'stop', STOP_ALL: 'stop_all', SYNC: 'sync' }
+const PI_TYPE = { START: 'start', AUTO_NOW: 'auto_now', STOP: 'stop', STOP_ALL: 'stop_all', SYNC: 'sync' }
 
 /**
  * Records and publishes one command. A start needs the controller online
@@ -85,7 +95,7 @@ async function issue(req, farmId, { type, plot = null, fields = {}, requireOnlin
     type: PI_TYPE[type],
     ...(plot && { plot: plot.channel }),
     ...fields,
-    ...(type === 'START' && { meta: { user_id: req.user.id } }),
+    ...((type === 'START' || type === 'AUTO_NOW') && { meta: { user_id: req.user.id } }),
   }
   let command = await prisma.irrigationCommand.create({
     data: { id, farmId, plotId: plot?.id ?? null, type, payload, issuedById: req.user.id },

@@ -109,6 +109,21 @@ describe('farms', () => {
     expect(entry.details.changes.maxRunS).toEqual({ from: 300, to: 120 })
   })
 
+  it('automatic-mode pulse settings: Client and staff, validated, sent in the config', async () => {
+    const res = await as.clientA.patch(`/api/farms/${farmA.id}`, { autoPulseLiters: 0.3, autoSoakMin: 2, autoMaxPulses: 6, autoMaxCycleLiters: 1.5 })
+    expect(res.status).toBe(200)
+    expect(res.body.farm).toMatchObject({ autoPulseLiters: 0.3, autoSoakMin: 2, autoMaxPulses: 6, autoMaxCycleLiters: 1.5 })
+    expect(lastPublished(topic('config')).payload).toMatchObject({ pulse_liters: 0.3, soak_min: 2, max_pulses: 6, max_cycle_liters: 1.5 })
+    expect((await as.owner.patch(`/api/farms/${farmA.id}`, { autoMaxPulses: 8 })).status).toBe(200)
+    expect((await as.memberA.patch(`/api/farms/${farmA.id}`, { autoMaxPulses: 3 })).status).toBe(403)
+    for (const bad of [{ autoPulseLiters: 0 }, { autoSoakMin: 0.1 }, { autoMaxPulses: 0 }, { autoMaxPulses: 2.5 }, { autoMaxCycleLiters: 500 }]) {
+      expect((await as.clientA.patch(`/api/farms/${farmA.id}`, bad)).status).toBe(400)
+    }
+    const small = await as.clientA.patch(`/api/farms/${farmA.id}`, { autoMaxCycleLiters: 0.2 }) // below the 0.3 L pulse
+    expect(small.status).toBe(400)
+    expect(small.body.error.code).toBe('CYCLE_LITERS_BELOW_PULSE')
+  })
+
   it('deleting a farm keeps its accounts (unlinked) and clears its controller', async () => {
     expect((await as.owner.delete(`/api/farms/${farmA.id}`)).status).toBe(204)
     expect((await prisma.user.findUnique({ where: { id: clientA.id } })).farmId).toBeNull()
@@ -136,15 +151,29 @@ describe('plots', () => {
   })
 
   it('editPlots lets a Member change name, crop and threshold only', async () => {
-    const ok = await as.memberA.patch(`/api/plots/${p2.id}`, { name: 'Basil', crop: 'Herbs', moistureThreshold: 40 })
+    const ok = await as.memberA.patch(`/api/plots/${p2.id}`, { name: 'Basil', crop: 'Herbs', moistureThreshold: 40, moistureTarget: 60 })
     expect(ok.status).toBe(200)
-    expect(lastPublished(topic('config')).payload.plots.find((p) => p.plot === 2).threshold_pct).toBe(40)
+    expect(lastPublished(topic('config')).payload.plots.find((p) => p.plot === 2)).toMatchObject({ start_below_pct: 40, target_pct: 60 })
     expect((await as.memberA.patch(`/api/plots/${p2.id}`, { channel: 5 })).status).toBe(403)
     expect((await as.memberA.patch(`/api/plots/${p1.id}`, { name: 'X' })).status).toBe(403) // no editPlots on plot 1
     expect((await as.clientA.patch(`/api/plots/${p1.id}`, { crop: 'Beans' })).status).toBe(200)
     expect((await as.clientA.patch(`/api/plots/${p1.id}`, { icon: 'leaf' })).status).toBe(403)
     expect((await as.clientB.patch(`/api/plots/${p1.id}`, { crop: 'Beans' })).status).toBe(404)
     expect((await as.clientA.patch(`/api/plots/${p1.id}`, { moistureThreshold: 101 })).status).toBe(400)
+  })
+
+  it('start-below and target: both 5..95 and start-below < target, whichever changes', async () => {
+    for (const bad of [{ moistureThreshold: 4 }, { moistureTarget: 96 }, { moistureThreshold: 55 }, { moistureTarget: 35 }, { moistureThreshold: 50, moistureTarget: 40 }]) {
+      const res = await as.clientA.patch(`/api/plots/${p1.id}`, bad)
+      expect(res.status).toBe(400)
+    }
+    expect((await as.clientA.patch(`/api/plots/${p1.id}`, { moistureTarget: 35 })).body.error.code).toBe('TARGET_NOT_ABOVE_START')
+    expect((await as.clientA.patch(`/api/plots/${p1.id}`, { moistureThreshold: 60, moistureTarget: 80 })).status).toBe(200)
+    // with the mode (controlIrrigation)
+    const res = await as.memberA.put(`/api/plots/${p1.id}/mode`, { irrigationMode: 'AUTOMATIC', moistureThreshold: 30, moistureTarget: 50 })
+    expect(res.status).toBe(200)
+    expect(res.body.plot).toMatchObject({ moistureThreshold: 30, moistureTarget: 50, activeCycle: null })
+    expect((await as.memberA.put(`/api/plots/${p1.id}/mode`, { irrigationMode: 'AUTOMATIC', moistureTarget: 30 })).status).toBe(400)
   })
 
   it('only staff add and delete plots; channels are unique per farm', async () => {
@@ -163,10 +192,14 @@ describe('plots', () => {
     expect(res.status).toBe(200)
     expect(lastPublished(topic('config')).payload).toEqual({
       max_run_s: 300,
+      pulse_liters: 0.2,
+      soak_min: 3,
+      max_pulses: 10,
+      max_cycle_liters: 2,
       plots: [
-        { plot: 1, mode: 'auto', threshold_pct: 35 },
-        { plot: 2, mode: 'manual', threshold_pct: 35 },
-        { plot: 3, mode: 'manual', threshold_pct: 35 },
+        { plot: 1, mode: 'auto', start_below_pct: 35, target_pct: 55 },
+        { plot: 2, mode: 'manual', start_below_pct: 35, target_pct: 55 },
+        { plot: 3, mode: 'manual', start_below_pct: 35, target_pct: 55 },
       ],
     })
     expect(await prisma.auditLog.count({ where: { action: 'plot.mode.update', actorId: memberA.id } })).toBe(1)
@@ -245,6 +278,22 @@ describe('irrigation commands', () => {
     expect((await as.clientA.post(`/api/plots/${p2.id}/irrigation/start`, { durationS: 10, liters: 1 })).status).toBe(400)
     expect((await as.clientA.post(`/api/plots/${p2.id}/irrigation/start`, { liters: 101 })).status).toBe(400)
     expect((await as.clientA.post(`/api/plots/${p2.id}/irrigation/start`, { liters: 0 })).status).toBe(400)
+  })
+
+  it('auto-now: only on a plot in automatic mode; exact payload; same permission as start', async () => {
+    const notAuto = await as.memberA.post(`/api/plots/${p1.id}/irrigation/auto-now`)
+    expect(notAuto.status).toBe(409)
+    expect(notAuto.body.error.code).toBe('NOT_AUTOMATIC')
+    await prisma.plot.updateMany({ where: { farmId: farmA.id }, data: { irrigationMode: 'AUTOMATIC' } })
+    const res = await as.memberA.post(`/api/plots/${p1.id}/irrigation/auto-now`)
+    expect(res.status).toBe(202)
+    expect(res.body.command.type).toBe('AUTO_NOW')
+    expect(lastPublished(topic('cmd')).payload).toEqual({ cmd_id: res.body.command.id, type: 'auto_now', plot: 1, meta: { user_id: memberA.id } })
+    expect(await prisma.auditLog.count({ where: { action: 'irrigation.auto_now', actorId: memberA.id } })).toBe(1)
+    expect((await as.memberA.post(`/api/plots/${p2.id}/irrigation/auto-now`)).status).toBe(403) // no controlIrrigation
+    expect((await as.clientB.post(`/api/plots/${p1.id}/irrigation/auto-now`)).status).toBe(404)
+    await prisma.controller.update({ where: { id: ctlA.id }, data: { status: 'OFFLINE' } })
+    expect((await as.clientA.post(`/api/plots/${p1.id}/irrigation/auto-now`)).status).toBe(409)
   })
 
   it('per-plot permission and tenant isolation', async () => {

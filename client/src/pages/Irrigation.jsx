@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import { useLoad } from '../api/useLoad'
 import { useAuth } from '../auth/AuthProvider'
@@ -12,20 +13,24 @@ import { MoistureMeter } from '../ui/MoistureMeter'
 import { Notice } from '../ui/Notice'
 import { Empty, LoadError, Loading, PageHeader, Section } from '../ui/Page'
 import { RunsTable } from '../ui/RunsTable'
+import { Tabs } from '../ui/Tabs'
 import { errorText } from '../ui/errors'
 import { Schedules } from './Schedules'
 
-// Irrigation control of one farm. Per plot (controlIrrigation): the mode
-// (manual / automatic / timed), start with an amount or a duration, stop.
-// Stop all: staff and the Client. Below: scheduled irrigation and the
-// latest runs. While the subscription is read-only only stopping works.
-// Updated live (valves, runs, acks); a slow refresh covers the rest.
+// Irrigation control of one farm, in two tabs (?tab=schedules opens the second):
+// - Control. Per plot (controlIrrigation): the mode (manual / automatic /
+//   timed), start, stop, and the latest runs. Manual / timed plots start with
+//   an amount or a duration; an automatic plot has its start-below / target
+//   moisture, and "start" waters it now in pulses up to the target.
+// - Scheduled irrigation.
+// Stop all: staff and the Client. While the subscription is read-only only
+// stopping works. Updated live (valves, runs, acks); a slow refresh covers the rest.
 const REFRESH_MS = 60_000
 
 export function Irrigation() {
   const { user } = useAuth()
   const { farm: picked, readOnly } = useFarm()
-  const { t } = useI18n()
+  const { t, fmt } = useI18n()
   const { data, error, reload, setData } = useLoad(
     async () => {
       if (!picked) return null
@@ -38,6 +43,8 @@ export function Irrigation() {
   const [starting, setStarting] = useState(null)
   const [stopAll, setStopAll] = useState(false)
   const [message, setMessage] = useState(null)
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') === 'schedules' ? 'schedules' : 'control'
 
   if (!picked) return <Empty>{t('farms.noFarm')}</Empty>
   if (error && !data) return <LoadError error={error} onRetry={reload} />
@@ -46,8 +53,20 @@ export function Irrigation() {
   const { farm, plots } = data
   const online = farm.controller?.status === 'ONLINE'
   const wholeFarm = user.role !== 'MEMBER'
-  const runsAnything = plots.some((p) => p.valveOpen)
+  const runsAnything = plots.some((p) => p.valveOpen || p.activeCycle)
   const updatePlot = (plot) => setData((d) => ({ ...d, plots: d.plots.map((p) => (p.id === plot.id ? plot : p)) }))
+
+  // Automatic plot: no dialog, water now up to its target (in pulses).
+  async function autoNow(plot) {
+    setMessage(null)
+    try {
+      await api(`/plots/${plot.id}/irrigation/auto-now`, { method: 'POST' })
+      setMessage({ tone: 'ok', text: t('irrigation.autoStartSent', { name: plot.name, value: fmt.number(plot.moistureTarget) }) })
+      setTimeout(reload, 1500)
+    } catch (err) {
+      setMessage({ tone: 'bad', text: errorText(t, err) })
+    }
+  }
 
   async function stop(plot) {
     setMessage(null)
@@ -96,6 +115,19 @@ export function Irrigation() {
       )}
       {!online && farm.controller && <Notice tone="warn" className="mb-4">{t('irrigation.offlineNote')}</Notice>}
 
+      <Tabs
+        label={t('irrigation.title')}
+        value={tab}
+        onChange={(v) => setParams(v === 'schedules' ? { tab: v } : {}, { replace: true })}
+        tabs={[
+          ['control', t('irrigation.tabs.control')],
+          ['schedules', t('irrigation.tabs.schedules')],
+        ]}
+      />
+
+      {tab === 'schedules' ? (
+        <Schedules farm={farm} plots={plots} readOnly={readOnly} />
+      ) : (
       <div className="flex flex-col gap-6">
         <Section title={t('irrigation.plots')} flush>
           {plots.length === 0 ? (
@@ -108,7 +140,7 @@ export function Irrigation() {
                   plot={p}
                   readOnly={readOnly}
                   canStart={online && !readOnly}
-                  onStart={() => setStarting(p)}
+                  onStart={() => (p.irrigationMode === 'AUTOMATIC' ? autoNow(p) : setStarting(p))}
                   onStop={() => stop(p)}
                   onModeSaved={updatePlot}
                 />
@@ -117,10 +149,9 @@ export function Irrigation() {
           )}
         </Section>
 
-        <Schedules farm={farm} plots={plots} readOnly={readOnly} />
-
         <RecentRuns farmId={farm.id} plots={plots} refreshKey={runsAnything} />
       </div>
+      )}
 
       {starting && (
         <StartDialog
@@ -159,15 +190,26 @@ function PlotControl({ plot: p, readOnly, canStart, onStart, onStop, onModeSaved
   const { t, fmt } = useI18n()
   const [mode, setMode] = useState(p.irrigationMode)
   const [minutes, setMinutes] = useState(p.durationMinutes ?? 5)
+  const [below, setBelow] = useState(p.moistureThreshold)
+  const [target, setTarget] = useState(p.moistureTarget)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
-  const dirty = mode !== p.irrigationMode || (mode === 'TIMED' && Number(minutes) !== p.durationMinutes)
+  const dirty =
+    mode !== p.irrigationMode ||
+    (mode === 'TIMED' && Number(minutes) !== p.durationMinutes) ||
+    (mode === 'AUTOMATIC' && (Number(below) !== p.moistureThreshold || Number(target) !== p.moistureTarget))
+  const cycle = p.activeCycle
+  const busyPlot = p.valveOpen || Boolean(cycle)
 
   async function saveMode() {
     setBusy(true)
     setError(null)
     try {
-      const body = { irrigationMode: mode, ...(mode === 'TIMED' && { durationMinutes: Number(minutes) }) }
+      const body = {
+        irrigationMode: mode,
+        ...(mode === 'TIMED' && { durationMinutes: Number(minutes) }),
+        ...(mode === 'AUTOMATIC' && { moistureThreshold: Number(below), moistureTarget: Number(target) }),
+      }
       const d = await api(`/plots/${p.id}/mode`, { method: 'PUT', body })
       onModeSaved(d.plot)
     } catch (err) {
@@ -215,7 +257,14 @@ function PlotControl({ plot: p, readOnly, canStart, onStart, onStop, onModeSaved
             {t('irrigation.minutesShort')}
           </label>
         )}
-        {mode === 'AUTOMATIC' && <span className="num text-xs text-muted">{t('irrigation.autoNote', { value: fmt.number(p.moistureThreshold) })}</span>}
+        {mode === 'AUTOMATIC' && (
+          <span role="group" aria-label={t('irrigation.autoRangeLabel')} className="flex items-center gap-1.5 text-sm text-ink-2">
+            {t('irrigation.startBelow')}
+            <PercentInput value={below} onChange={setBelow} disabled={readOnly} label={t('plots.threshold')} />
+            {t('irrigation.target')}
+            <PercentInput value={target} onChange={setTarget} disabled={readOnly} label={t('plots.target')} />
+          </span>
+        )}
         {dirty && (
           <Button size="sm" variant="secondary" onClick={saveMode} disabled={busy || readOnly}>
             {t('common.save')}
@@ -225,20 +274,55 @@ function PlotControl({ plot: p, readOnly, canStart, onStart, onStop, onModeSaved
       </div>
 
       <div className="flex items-center gap-2 md:justify-end">
-        {p.valveOpen ? (
+        {busyPlot ? (
           <>
-            <Badge tone="water">{t('irrigation.running')}</Badge>
+            {cycle ? (
+              <span className="flex flex-col items-end gap-0.5">
+                <Badge tone="water">{t('irrigation.cycleRunning')}</Badge>
+                <span className="num text-xs text-muted">
+                  {p.valveOpen ? t('irrigation.cyclePulse', { n: fmt.number(cycle.pulses + 1) }) : t('irrigation.soaking')}
+                  {' · '}
+                  {t('runs.cycle.target', { value: fmt.number(cycle.targetPct ?? p.moistureTarget) })}
+                </span>
+              </span>
+            ) : (
+              <Badge tone="water">{t('irrigation.running')}</Badge>
+            )}
             <Button variant="danger" size="sm" onClick={onStop}>
               {t('irrigation.stop')}
             </Button>
           </>
         ) : (
-          <Button size="sm" onClick={onStart} disabled={!canStart || dirty}>
+          <Button
+            size="sm"
+            onClick={onStart}
+            disabled={!canStart || dirty}
+            title={p.irrigationMode === 'AUTOMATIC' ? t('irrigation.autoStartHint', { value: fmt.number(p.moistureTarget) }) : undefined}
+          >
             {t('irrigation.start')}
           </Button>
         )}
       </div>
     </li>
+  )
+}
+
+function PercentInput({ value, onChange, disabled, label }) {
+  const { t } = useI18n()
+  return (
+    <span className="flex items-center gap-0.5">
+      <input
+        type="number"
+        min={5}
+        max={95}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        disabled={disabled}
+        aria-label={label}
+        className="num h-8 w-14 rounded-md border border-line-strong bg-surface px-1.5 text-center"
+      />
+      {t('common.percent', { value: '' })}
+    </span>
   )
 }
 

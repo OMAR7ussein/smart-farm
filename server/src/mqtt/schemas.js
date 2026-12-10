@@ -67,6 +67,8 @@ const runInfo = {
   started_at: ts.nullable().optional(),
 }
 
+const pctOrNull = z.number().min(-5).max(105).nullable().optional()
+
 export const eventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('run_started'), ...runInfo }),
   z.object({
@@ -77,7 +79,35 @@ export const eventSchema = z.discriminatedUnion('type', [
     reason: z.string().max(40).nullable().optional(),
     liters: nonNeg.nullable().optional(),
   }),
+  // End of an automatic cycle (its pulses are runs with meta.cycle_id / meta.pulse).
+  z.object({
+    type: z.literal('run_cycle_finished'),
+    ...base,
+    cycle_id: z.string().min(1).max(64),
+    plot,
+    trigger: z.enum(['auto', 'auto_now']).optional(),
+    cmd_id: z.string().max(64).nullable().optional(),
+    meta,
+    target_pct: pctOrNull,
+    moisture_start: pctOrNull,
+    moisture_end: pctOrNull,
+    pulses: z.number().int().min(0).max(1000),
+    liters: nonNeg,
+    started_at: ts.nullable().optional(),
+    ended_at: ts,
+    result: z.enum(['done', 'stopped_early', 'failed']),
+    reason: z.string().max(40).nullable().optional(),
+  }),
 ])
+
+/** meta.cycle_id / meta.pulse of an automatic pulse. */
+export const pulseMetaSchema = z.object({
+  cycle_id: z.string().min(1).max(64),
+  pulse: z.number().int().min(1).max(1000),
+  trigger: z.enum(['auto', 'auto_now']).optional(),
+  target_pct: pctOrNull,
+  moisture: pctOrNull,
+})
 
 export const alertSchema = z.object({
   ...base,
