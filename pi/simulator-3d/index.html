@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>محاكي الماكيت 3D — سمارت فارم</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect x='1' y='1' width='26' height='26' rx='5' fill='%232E6B45'/%3E%3Cpath d='M6 14h9' stroke='%23fff' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="bar">
+        <div class="brand">
+          <svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><rect x="1" y="1" width="26" height="26" rx="5" fill="var(--primary)" /><path d="M6 9h16M6 14h16M6 19h16" stroke="var(--on-primary)" stroke-width="1.6" stroke-linecap="round" opacity=".55" /><path d="M6 14h9" stroke="var(--on-primary)" stroke-width="2.2" stroke-linecap="round" /></svg>
+          <span data-t="title"></span>
+        </div>
+        <div id="status" class="chip" role="status"></div>
+        <div class="bar-end">
+          <label class="switch"><input type="checkbox" id="low" /><span data-t="lowQuality"></span></label>
+          <button id="theme" class="btn quiet" type="button"></button>
+          <button id="lang" class="btn quiet" type="button"></button>
+        </div>
+      </header>
+      <main class="body">
+        <section class="stage" id="stage" aria-label="3D">
+          <div id="views" class="views" role="toolbar"></div>
+          <div id="info" class="info" hidden></div>
+          <p class="hint" data-t="hint"></p>
+          <div id="overlay" class="overlay"></div>
+        </section>
+        <aside class="side">
+          <section class="card" id="live"></section>
+          <section class="card" id="controls"></section>
+        </aside>
+      </main>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

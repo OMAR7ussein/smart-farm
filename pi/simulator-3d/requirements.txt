@@ -1,0 +1,3 @@
+# Extra packages for the 3D simulator (laptop only). The Pi itself uses ../requirements.txt.
+#   pip install -r requirements.txt -r simulator-3d/requirements.txt     (from the pi/ folder)
+websockets>=15,<18

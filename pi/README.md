@@ -17,6 +17,7 @@ pi/
 │   ├── config.py
 │   └── hardware/           # base.py (interface), real.py (GPIO/I2C), sim.py (simulator)
 ├── tools/                  # hardware tests, calibration, send_cmd.py (MQTT test client)
+├── simulator-3d/           # 3D maquette simulator (same app + a local 3D page)
 ├── tests/                  # pytest: scheduler + controller safety + automatic cycles
 ├── deploy/                 # systemd service, Mosquitto config + ACL
 └── docs/                   # MQTT contract + Arabic setup guide
@@ -41,6 +42,40 @@ pi/
    Automatic mode: `python tools/send_cmd.py auto 2 35 55 config.sim.yaml` (start below 35 %, water up to 55 %),
    then `python tools/send_cmd.py auto_now 2 config.sim.yaml` to start a cycle at once. In the simulator the water
    reaches the moisture sensor over ~1 simulated minute (`simulator.soak_s`), like real soil.
+
+## 3D maquette simulator
+The same Pi app with simulated hardware, plus a local 3D page of the maquette (`simulator-3d/reference/scene.json`)
+that shows the live state and has test controls. To the website it is the real Pi: same MQTT contract, same device
+id and secret from the config file.
+
+One-time setup (Node.js 20+ for the page build; `websockets` only for the simulator, the real Pi's
+`requirements.txt` does not change):
+```
+pip install -r requirements.txt -r simulator-3d\requirements.txt
+cd simulator-3d
+npm install
+npm run build
+cd ..
+```
+Run (one command), then open http://localhost:8090:
+```
+python simulator-3d\run.py config.sim.yaml
+```
+- `--port` changes the page port (default 8090); `--speed 1|10|60` sets the starting time speed.
+- If `simulator-3d/dist/` is missing, `run.py` says so and prints the build commands (`dist/` is not committed).
+- Time speed (1×/10×/60×) speeds up the physics only: drying, water soaking into the soil, tank and flow. The Pi's
+  own timers stay on the real clock: schedules and the automatic-mode soak wait (`soak_min`).
+- The page listens on 127.0.0.1 only. The test controls change only the simulated hardware; the Pi app and the
+  website react to them as they would to the real maquette.
+- The tank does not refill by itself here (use "Fill the tank" on the page).
+- Local data goes to the same `*_sim.db` file as `simulator.py`, never to the real Pi's database file.
+- Faults: moisture sensor dead (per plot), no water, flow sensor broken, pump failure, tank sensor dead, network
+  down (the MQTT link drops without a goodbye, so the broker publishes the offline message; readings wait in the
+  local buffer and are sent on reconnect).
+- Slow laptop: tick "Low quality" (simple plants, no shadows, fewer water drops). The page draws at most 30 frames/s.
+- Page development: `npm run dev` (port 5174, talks to a running `run.py` on 8090).
+
+Demo script for the discussion: [simulator-3d/DEMO.md](simulator-3d/DEMO.md).
 
 ## Unit tests
 ```
