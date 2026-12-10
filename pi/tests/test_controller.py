@@ -284,8 +284,12 @@ def test_other_plots_and_schedules_run_while_a_plot_soaks():
     # plot 1 is soaking: busy for manual starts, but the pump is free for other plots and schedules
     assert c.request(Run(plot=1, source="manual", liters=0.2)) == (False, "already_queued")
     assert c.request(Run(plot=2, source="schedule", liters=0.2, schedule_id="s1", occurrence="s1@a")) == (True, None)
-    for _ in range(100):
+    # wait for plot 2's run itself, not a fixed number of ticks: on a busy machine plot 1's 0.6 s soak
+    # can end meanwhile, and its next pulse then queues behind plot 2 (one pump)
+    for _ in range(2000):
         c.tick(); time.sleep(0.002)
+        if any(f["plot"] == 2 for f in finished(ev)):
+            break
     assert finished(ev)[-1]["plot"] == 2 and 1 in c.cycles
     run_cycles(c)
     assert cycle_done(ev)[-1]["reason"] == "target_reached"
