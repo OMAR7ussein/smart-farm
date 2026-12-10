@@ -3,11 +3,11 @@ import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api } from '../api/client'
 import { onLive } from '../api/realtime'
-import { useAuth } from '../auth/AuthProvider'
-import { useI18n } from '../i18n/I18nProvider'
-import { useFarm } from '../shell/FarmProvider'
+import { useAuth } from '../auth/auth'
+import { useI18n } from '../i18n/i18n'
+import { useFarm } from '../shell/farm'
 import { anyPlot } from '../shell/access'
-import { useThemeColors } from '../theme/ThemeProvider'
+import { useThemeColors } from '../theme/theme'
 import { Badge, Dot } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { MoistureMeter } from '../ui/MoistureMeter'
@@ -23,24 +23,23 @@ function useOverview(farmId, user) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
 
-  const load = useCallback(async () => {
+  const load = useCallback(() => {
     if (!farmId) return
-    try {
-      const [farm, plots, alerts, summary] = await Promise.all([
-        api(`/farms/${farmId}`),
-        api(`/farms/${farmId}/plots`),
-        api(`/farms/${farmId}/alerts?status=active&limit=6`),
-        anyPlot(user, 'viewReports') ? api(`/farms/${farmId}/reports/summary?days=7`).catch(() => null) : null,
-      ])
-      setData({ farm: farm.farm, plots: plots.plots, alerts: alerts.alerts, summary })
-      setError(null)
-    } catch (err) {
-      setError(err)
-    }
+    Promise.all([
+      api(`/farms/${farmId}`),
+      api(`/farms/${farmId}/plots`),
+      api(`/farms/${farmId}/alerts?status=active&limit=6`),
+      anyPlot(user, 'viewReports') ? api(`/farms/${farmId}/reports/summary?days=7`).catch(() => null) : null,
+    ]).then(
+      ([farm, plots, alerts, summary]) => {
+        setData({ farmId, farm: farm.farm, plots: plots.plots, alerts: alerts.alerts, summary })
+        setError(null)
+      },
+      (err) => setError(err),
+    )
   }, [farmId, user])
 
   useEffect(() => {
-    setData(null)
     load()
     const id = setInterval(load, REFRESH_MS)
     let timer = null
@@ -58,7 +57,8 @@ function useOverview(farmId, user) {
     }
   }, [load, farmId])
 
-  return { data, error, reload: load }
+  // Data of the previously selected farm is never shown (also when its answer arrives late).
+  return { data: data?.farmId === farmId ? data : null, error, reload: load }
 }
 
 export function Dashboard() {

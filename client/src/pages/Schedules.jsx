@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api } from '../api/client'
 import { useLoad } from '../api/useLoad'
-import { useI18n } from '../i18n/I18nProvider'
+import { useI18n } from '../i18n/i18n'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ConfirmDialog, Dialog } from '../ui/Dialog'

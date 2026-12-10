@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react'
-import { useI18n } from '../i18n/I18nProvider'
+import { useI18n } from '../i18n/i18n'
 import { Badge } from './Badge'
 import { Empty } from './Page'
 import { Table, THead, Td, Th, Tr } from './Table'

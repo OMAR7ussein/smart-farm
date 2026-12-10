@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { useI18n } from '../i18n/I18nProvider'
+import { useI18n } from '../i18n/i18n'
 import { Button } from './Button'
 import { errorText } from './errors'
 import { Notice } from './Notice'

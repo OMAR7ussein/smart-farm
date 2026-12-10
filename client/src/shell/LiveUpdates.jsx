@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import { X } from 'lucide-react'
 import { onLive, startLive } from '../api/realtime'
-import { useAuth } from '../auth/AuthProvider'
-import { useI18n } from '../i18n/I18nProvider'
+import { useAuth } from '../auth/auth'
+import { useI18n } from '../i18n/i18n'
 import { alertText } from '../ui/alerts'
-import { useFarm } from './FarmProvider'
+import { useFarm } from './farm'
 
 // Opens the live stream for the signed-in session and shows short pop-ups:
 // - a new alert (only when "in-app alerts" is on; the server leaves the alert

@@ -1,11 +1,11 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { I18nContext } from './i18n'
 import { ar } from './ar'
 import { en } from './en'
 
 // Arabic (default, right-to-left) and English. Every visible text comes from
 // ar.js / en.js through t('section.key', { vars }). Numbers and dates use
 // the language's own formats (Arabic: Egyptian digits and month names).
-const I18nContext = createContext(null)
 const KEY = 'sf.lang'
 const dictionaries = { AR: ar, EN: en }
 
@@ -89,8 +89,4 @@ export function I18nProvider({ children }) {
   }, [language])
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
-}
-
-export function useI18n() {
-  return useContext(I18nContext)
 }
